@@ -571,7 +571,7 @@ def test_nothing_writes_a_link_back_that_was_turned_off(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
-# --- no log has it ---
+# --- no log and no cache has it ---
 
 
 @needs_mongo
@@ -601,6 +601,60 @@ def test_a_link_is_in_no_log(monkeypatch, tmp_path, caplog):
 
     with caplog.at_level(logging.DEBUG):
         _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_refusal_and_a_fault_do_not_quote_the_link(monkeypatch, tmp_path):
+    """A 422 names no value that was sent, and a row that can't be read is not quoted in the text of the error, which would
+    stand in the log of the server."""
+
+    async def scenario():
+        from pydantic import ValidationError
+
+        from app.documents import LibraryBook
+
+        writer = await _maker("writer")
+        book = await _private(writer)
+        link = await _link(writer, book)
+        card = (await _row(book))["share_card"]
+        async with await _as(writer) as api:
+            for path in (f"/books/{book.id}/link", f"/books/{book.id}/report"):
+                answer = await api.post(path, headers=_with(link), json={"on": link, "reason": link})
+                assert answer.status_code == 422 and link not in answer.text
+        assert link not in repr(await LibraryBook.get(book.id)) and card not in repr(await LibraryBook.get(book.id))
+        # The two last fields of an old row are the ones that came last: the end of a row is what such a text shows of it.
+        fields = {"title": "", "share_link": "", "share_card": ""}
+        rows = LibraryBook.get_motor_collection()
+        await rows.update_one({"_id": book.id}, {"$unset": fields})
+        await rows.update_one({"_id": book.id}, {"$set": {"share_card": card}})
+        await rows.update_one({"_id": book.id}, {"$set": {"share_link": link}})
+        with pytest.raises(ValidationError) as fault:
+            await LibraryBook.get(book.id)
+        assert "title" in str(fault.value)
+        assert not any(text[n : n + 8] in str(fault.value) for text in (link, card) for n in range(36))
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_no_cache_keeps_an_answer_that_a_link_can_change(monkeypatch, tmp_path):
+    """Also not the refusals, and also not to who sends none: the headers do not tell the one from the other."""
+
+    async def scenario():
+        writer = await _maker("writer")
+        private, public = await _private(writer), await _manga(writer)
+        link = await _link(writer, private)
+        async with await _as(None) as guest:
+            for book, sent in ((private, link), (private, None), (private, "A" * 43), (public, None), (public, link)):
+                answers = await _five(guest, str(book.id), book.feed_edition_id, sent)
+                answers += [await guest.get("/links/me", headers=_with(sent))]
+                answers += [await guest.get(f"/editions/{book.feed_edition_id}/pages/99", headers=_with(sent))]
+                assert [answer.headers.get("cache-control") for answer in answers] == ["no-store"] * 7
+            # the others say what they said before
+            assert (await guest.get("/feed", headers=_with(link))).headers["cache-control"] == "private, no-cache"
+            assert "cache-control" not in (await guest.get(f"/books/{public.id}/parts", headers=_with(link))).headers
+
+    _run(monkeypatch, tmp_path, scenario)
 
 
 @needs_mongo

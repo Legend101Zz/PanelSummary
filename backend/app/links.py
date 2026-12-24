@@ -8,6 +8,9 @@ It ends (``NO_LINK``) when its maker turns it off, each time the switch of the b
 of a removal (``app/deletion.py``): the row then goes, and what is kept of a processed book has no such fields. While the
 site owner hides the book it opens nothing, and goes on when the book is shown again.
 
+No cache keeps an answer of those routes (``NoStoreMiddleware``): it would go on after the link was turned off, or reach
+somebody who sends none.
+
 With the link comes a second random text, the card: the address of the preview picture, which chat companies get to see. It
 opens nothing here.
 """
@@ -20,6 +23,8 @@ from typing import Optional
 
 from fastapi import Request
 from pymongo import ReturnDocument
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.documents import LibraryBook
 from app.writes import RowGone
@@ -28,13 +33,37 @@ HEADER = "X-Share-Link"
 _LINK = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(32)
 # What to write to end the link of a book. Together with the change that ends it, in one write.
 NO_LINK = {"share_link": None, "share_card": None}
+_ASKED = "asked_for_a_link"  # on the request's state
 
 
 def link_of(request: Request) -> Optional[str]:
     """The link that came with the request. What can't be one is as none. It is read here and not declared as a parameter,
     so that no refusal of FastAPI quotes it."""
+    setattr(request.state, _ASKED, True)
     sent = request.headers.get(HEADER, "")
     return sent if _LINK.fullmatch(sent) else None
+
+
+class NoStoreMiddleware:
+    """Every answer of a route that looks at the header is kept by no cache: the refusals too, and also when no link was sent,
+    so that the headers of a refusal are the same whatever was sent. A pure ASGI middleware, because an ``HTTPException``
+    takes no headers along from the route's own response."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        state = scope.setdefault("state", {})  # what ``request.state`` is made of
+
+        async def answer(message: Message) -> None:
+            if message["type"] == "http.response.start" and state.get(_ASKED):
+                MutableHeaders(scope=message)["Cache-Control"] = "no-store"
+            await send(message)
+
+        await self.app(scope, receive, answer)
 
 
 async def set_link(book: LibraryBook, on: bool) -> tuple[Optional[str], Optional[str]]:

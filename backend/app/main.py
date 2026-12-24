@@ -28,6 +28,7 @@ from app.api.status import router as status_router
 from app.api.samples import router as samples_router
 from app.body_limit import BodyLimitMiddleware
 from app.db import close_db, init_db
+from app.links import NoStoreMiddleware
 from app.origin import OriginCheckMiddleware
 from app.pdf_pages import PageNotShown, PdfNotRead
 from app.pdf_process import PdfBusy, PdfTooHeavy, stopped_with_the_service
@@ -79,6 +80,8 @@ app = FastAPI(title="PanelSummary API", version="3.0.0", lifespan=lifespan, **_d
 # The last middleware added is the outermost: CORS answers preflight requests and decorates every
 # response, then the Origin check refuses writes from other sites before any route runs, then the body limit
 # refuses a large body before FastAPI parses it. The worker's calls for the relay go in at a door in front of the last two.
+# The innermost looks at what the routes themselves answer: no cache keeps what a secret link can change.
+app.add_middleware(NoStoreMiddleware)
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(RelayDoor)
@@ -87,7 +90,7 @@ app.add_middleware(
     allow_origins=get_settings().cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST"],
-    allow_headers=["*"],
+    allow_headers=["*"],  # every header a page asks for by name, X-Share-Link (app/links.py) among them
 )
 app.add_exception_handler(RequestValidationError, short_refusal)
 
