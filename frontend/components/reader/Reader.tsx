@@ -114,7 +114,7 @@ interface Way {
 const PLAIN = { getBook, listEditions, getEdition, loadPage };
 /** So long nothing is shown on a shared page to a person who may be the maker, while the book does not say whose it is. */
 const WHOSE_MS = 1500;
-/** So long the choice of the edition waits for the book, which names the one in the feed. Shorter, so that the page is there when the empty screen ends. */
+/** So long the choice of the edition waits for the book, which names the one in the feed, once the list is there. Shorter, so that the page is there when the empty screen ends. */
 const IN_FEED_MS = 1000;
 /** After so long an answer about a secret link that got lost is asked for once more. */
 const AGAIN_MS = 1000;
@@ -135,7 +135,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   const [book, setBook] = useState<BookDetail | null>(null);
   const bookTitle = book?.title ?? shared?.book?.title ?? "";
   // On a shared page nothing is shown before it is known whose book it is. Without an answer the reader goes on all the same, and what comes late (the
-  // strip, the menu) waits for the next page, so that nothing moves.
+  // strip, the menu) waits for the next page or the end, so that nothing moves.
   const unsure = !!shared && !book && (shared.signedIn || !shared.book);
   const [late, setLate] = useState(false);
   const hints = useOperatorHints();
@@ -218,9 +218,10 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
 
   useEffect(() => {
     if (editionId) return;
-    const soon = onShared && Promise.race([inFeed.current, new Promise<null>((r) => window.setTimeout(() => r(null), IN_FEED_MS))]);
-    Promise.all([read.listEditions(bookId), soon])
-      .then(([list, shown]) => {
+    read
+      .listEditions(bookId)
+      .then(async (list) => {
+        const shown = onShared && (await Promise.race([inFeed.current, new Promise<null>((r) => window.setTimeout(() => r(null), IN_FEED_MS))]));
         const found = onShared ? editionShown(list, shown || null) : list[0];
         if (found && link && openedAgain()) setPos({ page: readPosition(found.id) ?? 1, panel: 0 });
         if (found) setEditionId(found.id);
@@ -237,7 +238,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   useEffect(() => {
     if (!unsure) setLate(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pos.page]);
+  }, [pos.page, finOpen]);
 
   // A secret link can be turned off while somebody reads. The pages around this one are here already, so the server is asked with each one that is turned to.
   const linkIsOn = useCallback(async () => {
