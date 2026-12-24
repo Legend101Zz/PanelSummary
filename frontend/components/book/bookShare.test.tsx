@@ -111,6 +111,18 @@ describe("Share on the book page", () => {
     expect((await open(book(), e)).share()).toBeUndefined();
   });
 
+  it("the site owner makes a member's manga private: Share is gone, and its place stays, or the switch would move from under the finger", () => {
+    const theirs = book({ mine: false });
+    const props: VisitorBookProps = { bookId: "b1", book: theirs, edition: edition("complete", ["accepted"]), coverSvg: null, lastRead: null };
+    const s = stage(VisitorBook, props, [[MeContext, me("owner")]]);
+    const share = () => s.all(ShareButton).map((e) => (e.props as unknown as ShareButtonProps).className ?? "shown");
+    expect(share()).toEqual(["shown"]);
+    s.again({ ...props, book: { ...theirs, visibility: "private" } });
+    expect(share()).toEqual([expect.stringContaining("unseen")]);
+    s.again(props);
+    expect(share()).toEqual(["shown"]);
+  });
+
   it("a manga that is switched to private has lost its link", async () => {
     const s = await open(book({ link: LINK }), edition("complete", ["accepted"]));
     const keep = () => ((s.props(RunPanel) as RunPanelProps).keepPrivate as ReactElement<KeepPrivateProps>).props;

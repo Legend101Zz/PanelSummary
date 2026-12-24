@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { failedReason, readButton, stageLine, stoppedLine } from "@/lib/words";
@@ -82,6 +82,10 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
   const mayStop = !!onStop && book.can_edit;
   const stopAnswer = useStopAnswer(stoppable, stopping, edition);
   const answerRef = useTakesFocus<HTMLParagraphElement>(mayStop && stopAnswer !== null);
+  // The site owner can make a member's manga private here, and then nobody but its maker can share it. Its place stays, so that the switch under it does not move.
+  const sharable = canShare(book);
+  const hadShare = useRef(false);
+  if (sharable) hadShare.current = true;
   const gridState: BookPageState = state === "reading" || state === "loading" ? "drawing" : state;
   return (
     <main id="main" className={styles.main} data-state={state} data-page="visitor">
@@ -111,7 +115,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
             <Button variant="primary" size="lg" href={href} iconStart={<BookIcon size={22} />}>
               {label}
             </Button>
-            {canShare(book) ? <ShareButton book={book} size="lg" onChange={onShare} /> : null}
+            {hadShare.current ? <ShareButton book={book} size="lg" onChange={onShare} className={sharable ? undefined : styles.unseen} /> : null}
           </div>
         ) : null}
         {canRead && hint ? <p className={styles.soft}>{hint}</p> : null}
