@@ -14,6 +14,9 @@ const nextConfig: NextConfig = {
   // Every page is rendered per request (middleware.ts), and the router would ask the server for it again at each visit. What the server sends holds no
   // data (the screens ask the API for that), so it keeps it for 5 minutes, as long as Next keeps a page from the build.
   experimental: { staleTimes: { dynamic: 300 } },
+  // The title and the preview tags stand in the first bytes of a page for everybody. Next sends them later, somewhere in the body, to whoever is not on
+  // its list of robots, and a chat app that is not on it would show no preview. Only the shared pages wait for theirs (lib/serverApi.ts: 2 seconds at most).
+  htmlLimitedBots: /.*/,
   headers: async () =>
     ["/_next/static/:path+", "/fonts/:path+", "/favicon.ico", "/icon.svg"].map((source) => ({
       source,

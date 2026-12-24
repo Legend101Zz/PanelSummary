@@ -53,6 +53,18 @@ describe("the pages of the rail and the tab bar are fetched ahead whole", () => 
     for (const href of ["", "/", "#main", "/books", "/settingsx", "//example.test/"]) expect(fetchAhead(href), href).toBeUndefined();
   });
 
+  it("but nothing is fetched ahead from a page that a secret link opens: the router tells the server with each request where it comes from", () => {
+    vi.stubGlobal("window", { location: { pathname: "/s/sEcret_link-0123456789abcdefghijklmnopqrstu" } });
+    try {
+      for (const href of ["/shelf", "/feed", "/books/b1", "/"]) expect(fetchAhead(href), href).toBe(false);
+      renderToStaticMarkup(createElement(MeContext.Provider, { value: OWNER }, createElement(AppShell, { features: { ...FEATURES, feed: true }, children: null })));
+      expect(links.length).toBeGreaterThan(4);
+      expect(links.filter((l) => l.prefetch !== false)).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("the way back does not ask the server either: the router keeps a page it has shown for 5 minutes", () => {
     expect(nextConfig.experimental?.staleTimes).toEqual({ dynamic: 300 });
   });

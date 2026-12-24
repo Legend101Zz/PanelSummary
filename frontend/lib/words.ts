@@ -1239,6 +1239,14 @@ export function madeByWho(mine: boolean, handle: string | null): string {
   return handle ? `made by @${handle}` : "";
 }
 
+/** A page that somebody shared: the strip over the reader ("@writer shared Four Tales with you"), and the line under the title in the preview that a chat shows. */
+export const SHARED = {
+  shared: " shared ",
+  withYou: " with you",
+  feed: "Read the feed",
+  tagLine: (author: string | null | undefined, handle: string | null): string => `Read it as a manga. ${madeByLine(author, handle)}`.trim(),
+} as const;
+
 /** The kicker over a title for a person who did not make the book: "Book by Jane Austen · made by @sample". */
 export function madeByLine(author: string | null | undefined, handle: string | null): string {
   const by = madeByWho(false, handle);

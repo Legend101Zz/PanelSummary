@@ -485,12 +485,12 @@ async function request<T>(path: string, init?: RequestInit, limitMs = init?.meth
   }
 }
 
-const post = <T>(path: string, body?: unknown, limitMs?: number) =>
+const post = <T>(path: string, body?: unknown, limitMs?: number, headers?: Record<string, string>) =>
   request<T>(
     path,
     {
       method: "POST",
-      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }),
     },
     limitMs,
   );
@@ -600,7 +600,8 @@ export const NOTE_MAX = 300;
 /** The dialog does not close while a report is being sent, so this is no longer than a person waits. */
 export const REPORT_LIMIT_MS = 12_000;
 /** Tell the site owner about a manga, also as a guest. The report doesn't say who sent it. 404 when it can't be read (any more). */
-export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS);
+export const reportBook = (bookId: string, reason: ReportReason, note: string, headers?: Record<string, string>) =>
+  post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS, headers);
 
 /** Everything that was reported about one manga. */
 export interface ReportedBook {
@@ -750,8 +751,9 @@ export const PAGES_KEPT = 64;
 const pageCache = new Map<string, { asked: Promise<EditionPage>; page?: EditionPage }>();
 const pageKey = (editionId: string, page: number) => `${editionId}:${page}`;
 
-export function loadPage(editionId: string, page: number, { fresh = false } = {}): Promise<EditionPage> {
-  const key = pageKey(editionId, page);
+export const loadPage = (editionId: string, page: number, { fresh = false } = {}): Promise<EditionPage> => keepPage(pageKey(editionId, page), () => getEditionPage(editionId, page), fresh);
+
+function keepPage(key: string, ask: () => Promise<EditionPage>, fresh = false): Promise<EditionPage> {
   const cached = pageCache.get(key);
   pageCache.delete(key); // set again below: the last one asked for stands last
   if (cached && !fresh) {
@@ -759,7 +761,7 @@ export function loadPage(editionId: string, page: number, { fresh = false } = {}
     return cached.asked;
   }
   const kept: { asked: Promise<EditionPage>; page?: EditionPage } = {
-    asked: getEditionPage(editionId, page).then((result) => {
+    asked: ask().then((result) => {
       // only an accepted page is final; anything else is fetched again next time
       if (result.status !== "accepted") pageCache.delete(key);
       else kept.page = result;
@@ -775,8 +777,34 @@ export function loadPage(editionId: string, page: number, { fresh = false } = {}
 /** A page that is here already, without asking: a screen can draw it at once, with no loading view in between. */
 export const loadedPage = (editionId: string, page: number): EditionPage | null => pageCache.get(pageKey(editionId, page))?.page ?? null;
 
+/** What a secret link is of (server: backend/app/links.py): the book, and the address of its preview picture. */
+export interface LinkedBook {
+  book_id: string;
+  card: string;
+}
+
+/**
+ * What a secret link opens. It goes with each request in a header: an address stands in logs and in the browser's history. The pages are kept apart
+ * from those that were read without it, or with another one: a page is only for who may read it.
+ */
+export const withLink = (link: string) => {
+  const headers = { "X-Share-Link": link };
+  const read = <T>(path: string) => request<T>(path, { headers });
+  return {
+    /** 404 once the link was turned off. */
+    whose: () => read<LinkedBook>("/links/me"),
+    getBook: (bookId: string) => read<BookDetail>(`/books/${bookId}`),
+    listEditions: (bookId: string) => read<Edition[]>(`/books/${bookId}/editions`),
+    getEdition: (editionId: string) => read<EditionDetail>(`/editions/${editionId}`),
+    loadPage: (editionId: string, page: number) => keepPage(`${link}:${pageKey(editionId, page)}`, () => read<EditionPage>(`/editions/${editionId}/pages/${page}`)),
+    reportBook: (bookId: string, reason: ReportReason, note: string) => reportBook(bookId, reason, note, headers),
+  };
+};
+
 export const ACTIVE_EDITION: readonly EditionStatus[] = ["queued", "understanding", "planning", "drawing"];
 export const isActive = (status: EditionStatus | undefined | null) => !!status && ACTIVE_EDITION.includes(status);
+/** The edition of a shared page: the newest that has a drawn page, as in the feed. The newest of all can be one that is only being drawn. */
+export const editionShown = <E extends Pick<Edition, "pages_accepted">>(editions: E[]): E | undefined => editions.find((e) => e.pages_accepted > 0) ?? editions[0];
 
 // ---------------------------------------------------------------------------
 // Server status (GET /status). Never holds a key, a token or a database URL.

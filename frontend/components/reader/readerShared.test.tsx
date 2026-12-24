@@ -1,0 +1,349 @@
+import Link from "next/link";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type BookDetail, type EditionDetail, type MeUser } from "@/lib/api";
+import { CardMenu } from "@/components/feed/CardMenu";
+import { SaveButton } from "@/components/feed/SaveButton";
+import { MeContext, type MeState } from "@/lib/me";
+import { addressed, elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { Fin } from "./FinView";
+import { PageState, Reader, type SharedView } from "./Reader";
+import { SharedStrip } from "./SharedStrip";
+
+// The reader on a shared page: who shared it, the address, the ways out, and a secret link that goes with every question and can be turned off at any time.
+const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
+const B = "0123456789abcdef01234567";
+const server = vi.hoisted(() => ({ book: {} as unknown, editions: [] as unknown, edition: {} as unknown, whose: {} as unknown, asked: [] as string[], failed: [] as number[], query: "", held: null as Promise<void> | null }));
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.query) }));
+vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), usePoll: () => undefined }));
+vi.mock("@/lib/api", async (original) => {
+  const reads = (by: string) => {
+    const say = async (what: string, answer: () => unknown) => {
+      server.asked.push(`${by}${what}`);
+      const it = answer();
+      return it instanceof Error ? Promise.reject(it) : it;
+    };
+    return {
+      whose: () => say("whose", () => server.whose),
+      getBook: async (id: string) => {
+        await server.held;
+        return say(`book ${id}`, () => server.book);
+      },
+      listEditions: () => say("editions", () => server.editions),
+      getEdition: (id: string) => say(`edition ${id}`, () => server.edition),
+      loadPage: (id: string, n: number) => say(`page ${id}:${n}`, () => ({ page_number: n, status: server.failed.includes(n) ? "failed" : "accepted", svg: `<svg id="p${n}"/>`, panels: [], error: null })),
+    };
+  };
+  return { ...(await original<typeof import("@/lib/api")>()), ...reads(""), withLink: (link: string) => reads(`${link === "sEcret_link-0123456789abcdefghijklmnopqrstu" ? "LINK" : "?"} `) };
+});
+
+const gone = () => new ApiError("Nothing is here.", 404);
+const lost = () => new ApiError("Can't reach PanelSummary.", 0);
+const book = (over: Partial<BookDetail> = {}) => ({ id: B, title: "Four Tales", mine: false, visibility: "public", owner_handle: "writer", saved: false, can_make: false, sections: [], ...over }) as unknown as BookDetail;
+const pages = (n: number, not: number[] = []) => ((server.failed = not), Array.from({ length: n }, (_, i) => ({ page_number: i + 1, status: not.includes(i + 1) ? "failed" : "accepted" })));
+const EDITION = { id: "e1", book_id: B, status: "complete", page_total: 4, pages: pages(4) } as unknown as EditionDetail;
+const GUEST: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: true, refresh: async () => {} };
+const MEMBER: MeState = { ...GUEST, user: { id: "u1", role: "member" } as MeUser };
+const KNOWN = { title: "Four Tales", maker: "writer" };
+const PUBLIC: SharedView = { page: 1, book: KNOWN, signedIn: false };
+const SECRET: SharedView = { ...PUBLIC, link: LINK };
+
+let site: ReturnType<typeof addressed>;
+let replaced: string[];
+let popped: () => void;
+let doc: { title: string };
+const at = (address: string) => {
+  site = addressed(address);
+  replaced = [];
+  const { replaceState } = site.history;
+  site.history.replaceState = (state, _, to) => (replaced.push(`${JSON.stringify(state)} ${new URL(String(to), "http://site.test").pathname}${new URL(String(to), "http://site.test").search}`), replaceState(state, "", to));
+  const page = emptyPage({ window: { ...site, addEventListener: (type: string, run: () => void) => void (type === "popstate" && (popped = run)) } });
+  doc = page.document as unknown as { title: string };
+  vi.stubGlobal("window", page.window);
+  vi.stubGlobal("document", page.document);
+  vi.stubGlobal("HTMLElement", class {});
+};
+const open = (shared: SharedView | null = PUBLIC, person: MeState = GUEST) => {
+  const s = stage(Reader, { bookId: B, shared: shared ?? undefined }, [[MeContext, person]]);
+  const press = async (label: string) => {
+    (s.all("button").find((b) => b.props["aria-label"] === label)!.props.onClick as () => void)();
+    await s.settle();
+  };
+  return {
+    ...s,
+    strip: () => s.props(SharedStrip),
+    /** The reader is on the screen: not held back until it is known who looks. */
+    seen: () => !s.all("div").some((d) => /held/.test(String(d.props.className))),
+    words: () => s.all("p").map((p) => p.props.children).flat().filter((x) => typeof x === "string"),
+    ways: () => s.all(Link).map((l) => l.props.href),
+    counter: () => String(s.all("div").find((d) => d.props["aria-roledescription"] === "manga page")?.props["aria-label"]),
+    art: () => elementsWith(s.tree(), "svg").map((e) => e.props.svg),
+    next: () => press("Next page"),
+    prev: () => press("Previous page"),
+  };
+};
+
+beforeEach(() => {
+  Object.assign(server, { book: book(), editions: [{ id: "e1", pages_accepted: 4 }], edition: EDITION, whose: { book_id: B, card: "c4rd" }, asked: [], failed: [], query: "", held: null });
+  at(`/m/${B}`);
+  return () => vi.unstubAllGlobals();
+});
+
+describe("who shared it", () => {
+  it("says so, in the words of the frame", () => {
+    const html = renderToStaticMarkup(<SharedStrip title="Four Tales" maker="writer" />);
+    expect(html.replace(/<[^>]*>/g, "")).toBe("@writer shared Four Tales with you·Read the feed");
+    expect(html).toContain('role="note"');
+    expect(html).toContain('href="/feed"');
+    expect(renderToStaticMarkup(<SharedStrip title={"<img src=x>&"} maker="writer" />)).toContain("&lt;img src=x&gt;&amp;");
+  });
+
+  it("a visitor without a session reads it at once, and nothing changes when the book has answered", async () => {
+    const s = open();
+    await s.settle();
+    expect(s.history(SharedStrip).length).toBeGreaterThan(1);
+    for (const drawn of s.history(SharedStrip)) expect(drawn).toEqual(KNOWN);
+    expect(s.seen()).toBe(true);
+  });
+
+  it("a person with a session sees nothing before it is known whether they made it: then all of it at once", async () => {
+    let answer = () => {};
+    server.held = new Promise((r) => (answer = r));
+    const s = open({ ...PUBLIC, signedIn: true }, MEMBER);
+    await s.settle();
+    expect([s.seen(), s.strip()]).toEqual([false, undefined]);
+    answer();
+    await s.settle();
+    expect([s.seen(), s.strip()]).toEqual([true, KNOWN]);
+  });
+
+  it("the maker never sees it, wherever they open it from", async () => {
+    server.book = book({ mine: true });
+    for (const shared of [{ ...PUBLIC, signedIn: true }, { ...PUBLIC, signedIn: true, book: null }, { ...SECRET, signedIn: true }]) {
+      const s = open(shared, MEMBER);
+      await s.settle();
+      expect([s.seen(), s.history(SharedStrip)]).toEqual([true, []]);
+    }
+  });
+
+  it("where the web server knew nothing, the book says it", async () => {
+    const s = open({ ...PUBLIC, book: null });
+    expect([s.seen(), s.strip()]).toEqual([false, undefined]);
+    await s.settle();
+    expect([s.seen(), s.strip()]).toEqual([true, KNOWN]);
+  });
+
+  it("a book that does not answer holds nothing back, and a maker without a name is not named", async () => {
+    server.book = lost();
+    const s = open({ ...PUBLIC, signedIn: true }, MEMBER);
+    await s.settle();
+    expect([s.seen(), s.strip()]).toEqual([true, undefined]);
+    server.book = book({ owner_handle: null });
+    const t = open({ ...PUBLIC, book: { title: "Four Tales", maker: null } });
+    await t.settle();
+    expect([t.seen(), t.history(SharedStrip)]).toEqual([true, []]);
+  });
+
+  it("the reader of the book page has none of this", async () => {
+    at(`/books/${B}/read`);
+    const s = open(null);
+    expect(s.seen()).toBe(true);
+    await s.settle();
+    expect(s.history(SharedStrip)).toEqual([]);
+  });
+});
+
+describe("the page and the address of a public manga", () => {
+  it("the address follows the page, in the same entry, and page 1 is the manga itself", async () => {
+    const s = open();
+    await s.settle();
+    expect(replaced).toEqual([]);
+    await s.next();
+    await s.next();
+    await s.prev();
+    await s.prev();
+    expect(replaced).toEqual([`null /m/${B}/2`, `null /m/${B}/3`, `null /m/${B}/2`, `null /m/${B}`]);
+  });
+
+  it("keeps what else stands in the address, and asks nothing of it", async () => {
+    server.query = "back=save0a1b2c3d&edition=other&page=4";
+    at(`/m/${B}/2?${server.query}`);
+    const s = open({ ...PUBLIC, page: 2 });
+    await s.settle();
+    expect([replaced, s.counter()]).toEqual([[], "Page 2 of 4"]);
+    expect(server.asked).not.toContain("edition other");
+    await s.next();
+    expect(replaced).toEqual([`null /m/${B}/3?${server.query}`]);
+  });
+
+  it("opens the newest edition that has a drawn page", async () => {
+    server.editions = [{ id: "e9", pages_accepted: 0 }, { id: "e1", pages_accepted: 4 }, { id: "e0", pages_accepted: 9 }];
+    const s = open();
+    await s.settle();
+    expect(server.asked).toContain("edition e1");
+    expect(server.asked.filter((a) => /edition e[90]/.test(a))).toEqual([]);
+  });
+
+  it("the book page's reader still opens the newest of all", async () => {
+    server.editions = [{ id: "e9", pages_accepted: 0 }, { id: "e1", pages_accepted: 4 }];
+    at(`/books/${B}/read`);
+    await open(null).settle();
+    expect(server.asked).toContain("edition e9");
+  });
+
+  it("a page that is not there or not drawn is page 1, also where the web server could not say so", async () => {
+    server.edition = { ...EDITION, pages: pages(4, [3]) };
+    for (const page of [99, 3]) {
+      at(`/m/${B}/${page}`);
+      const s = open({ ...PUBLIC, page });
+      await s.settle();
+      expect([s.counter(), site.location.pathname]).toEqual(["Page 1 of 4", `/m/${B}`]);
+      expect(replaced).toEqual([`null /m/${B}`]);
+    }
+  });
+
+  it("a page that could not be drawn is still passed on the way through", async () => {
+    server.edition = { ...EDITION, pages: pages(4, [3]) };
+    const s = open({ ...PUBLIC, page: 2 });
+    await s.settle();
+    await s.next();
+    expect(s.counter()).toBe("Page 3 of 4");
+  });
+
+  it("Back to an entry with another page shows that page", async () => {
+    const s = open();
+    await s.settle();
+    await s.next();
+    site.go(`/m/${B}/4`);
+    popped();
+    await s.settle();
+    expect(s.counter()).toBe("Page 4 of 4");
+    site.go(`/m/${B}`);
+    popped();
+    await s.settle();
+    expect(s.counter()).toBe("Page 1 of 4");
+  });
+
+  it("the title of the tab is the manga's from the start", async () => {
+    server.held = new Promise(() => {});
+    await open({ ...PUBLIC, page: 2 }).settle();
+    expect(doc.title).toBe("Four Tales, page 2 | PanelSummary");
+  });
+});
+
+describe("the ways out of a shared page", () => {
+  it("lead to the feed, and only the maker's to the book page", async () => {
+    for (const shared of [PUBLIC, SECRET]) {
+      const s = open(shared);
+      await s.settle();
+      expect(s.all(Link)[0].props).toMatchObject({ href: "/feed", "aria-label": "Go to the feed" });
+      expect(s.ways()).toEqual(["/feed"]);
+    }
+    server.book = book({ mine: true });
+    const own = open({ ...PUBLIC, signedIn: true }, MEMBER);
+    await own.settle();
+    expect(own.all(Link)[0].props).toMatchObject({ href: `/books/${B}`, "aria-label": "Back to Four Tales" });
+  });
+
+  it("the sheet of a page that is not drawn has the same way", async () => {
+    server.edition = { ...EDITION, pages: pages(4, [2]) };
+    const s = open();
+    await s.settle();
+    await s.next();
+    expect(s.props(PageState)?.way).toEqual({ href: "/feed", says: "Go to the feed" });
+  });
+
+  it("a manga that is not here says so, with the feed under it", async () => {
+    server.book = server.editions = gone();
+    const s = open({ page: 1, book: null, signedIn: false });
+    await s.settle();
+    expect(s.words()).toEqual(expect.arrayContaining(["This manga is not here.", "The link may be old, or the manga was made private or removed."]));
+    expect([s.ways(), s.all(Link)[0].props.children, s.history(SharedStrip)]).toEqual([["/feed"], "Go to the feed", []]);
+  });
+
+  it("the menu that reports it knows the link, and Save from there comes back to the manga in the feed", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    expect(s.props(CardMenu)).toMatchObject({ bookId: B, link: LINK });
+    for (let i = 0; i < 4; i++) await s.next();
+    const save = (x: typeof s) => elementsWith(x.props(Fin)!.save, "bookId")[0].props as unknown as Parameters<typeof SaveButton>[0];
+    expect(save(s).next).toBe(`/feed?book=${B}`);
+    const t = open(PUBLIC);
+    await t.settle();
+    for (let i = 0; i < 4; i++) await t.next();
+    expect([t.props(CardMenu)?.link, save(t).next]).toEqual([undefined, undefined]);
+  });
+});
+
+describe("a secret link", () => {
+  beforeEach(() => at(`/s/${LINK}`));
+
+  it("goes with every question, and the address stays as it is", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    await s.next();
+    await s.next();
+    popped();
+    await s.settle();
+    expect(s.counter()).toBe("Page 3 of 4");
+    expect(new Set(server.asked.map((a) => a.split(" ")[0]))).toEqual(new Set(["LINK"]));
+    expect(server.asked).toEqual(expect.arrayContaining(["LINK whose", `LINK book ${B}`, "LINK editions", "LINK edition e1", "LINK page e1:1", "LINK page e1:3"]));
+    expect([replaced, site.location.pathname]).toEqual([[], `/s/${LINK}`]);
+  });
+
+  it("turned off while it is read: the next page and the one before are not here, though they were fetched ahead", async () => {
+    for (const turn of ["next", "prev"] as const) {
+      Object.assign(server, { whose: { book_id: B }, book: book({ visibility: "private" }), edition: EDITION });
+      const s = open(SECRET);
+      await s.settle();
+      await s.next();
+      expect(s.art()).toEqual(['<svg id="p2"/>']);
+      // the pages themselves still answer, as they do from the page's own store
+      Object.assign(server, { whose: gone(), book: gone(), edition: gone() });
+      await s[turn]();
+      expect(s.words(), turn).toContain("This manga is not here.");
+      expect([s.art(), s.ways()], turn).toEqual([[], ["/feed"]]);
+      // and it stays so: nothing on that screen turns a page
+      expect(s.all("button")).toEqual([]);
+    }
+  });
+
+  it("no page is shown before the server has said that the link is still on", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    let answer = () => {};
+    server.whose = new Promise((r) => (answer = () => r({ book_id: B })));
+    await s.next();
+    expect([s.counter(), s.art()]).toEqual(["Page 2 of 4", []]);
+    answer();
+    await s.settle();
+    expect(s.art()).toEqual(['<svg id="p2"/>']);
+  });
+
+  it("turned off while the manga is public by now: it is not here either, as for whoever opens the link anew", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    server.whose = gone();
+    await s.next();
+    expect(s.words()).toContain("This manga is not here.");
+    expect(s.ways()).toEqual(["/feed"]);
+  });
+
+  it("an answer that is lost says that the page could not be loaded, not that it is not here", async () => {
+    const s = open(SECRET);
+    await s.settle();
+    server.whose = lost();
+    await s.next();
+    expect(s.props(PageState)?.error).toBe("Can't reach PanelSummary.");
+    expect(s.words()).not.toContain("This manga is not here.");
+  });
+
+  it("the plain reader asks nothing about a link", async () => {
+    at(`/m/${B}`);
+    const s = open();
+    await s.settle();
+    await s.next();
+    expect(server.asked.filter((a) => /whose|LINK/.test(a))).toEqual([]);
+  });
+});

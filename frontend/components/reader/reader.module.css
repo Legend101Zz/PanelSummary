@@ -12,6 +12,23 @@
   background: var(--app-paper);
   color: var(--app-ink);
 }
+/* a shared page: the strip over the bars (SharedStrip) has a row of its own */
+.withStrip {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.withStrip > .topbar {
+  grid-row: 2;
+}
+.withStrip > .body {
+  grid-row: 3;
+}
+.withStrip > .bottombar {
+  grid-row: 4;
+}
+/* and before it is known whether the strip comes, nothing is seen, so nothing moves */
+.held > * {
+  visibility: hidden;
+}
 /* The type of the bars, the drawer, the chips and the not-drawn sheet. It is set on these and not on .reader,
    so nothing new is inherited by the manga page (its shadow root keeps what it had: the page art does not change). */
 .topbar,
