@@ -74,7 +74,7 @@ export function IntroGate() {
     void (async () => {
       if (document.visibilityState !== "visible") {
         await lookedAt(); // the time that the film has to come runs only while somebody waits for it
-        if (introSeen()) return instead("feed"); // another tab has shown it meanwhile
+        if (!here.current || introSeen()) return instead("feed"); // the person has left the feed, or another tab has shown it
       }
       try {
         const intro = await loadIntro();

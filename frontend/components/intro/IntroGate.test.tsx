@@ -235,6 +235,14 @@ describe("the film over the feed", () => {
     g.leave();
     await g.come();
     expect(note()).toBeNull();
+    // nor is it loaded for somebody who left before they looked at the tab
+    page.visibilityState = "hidden";
+    const unseen = (await pageLoad())(GUEST);
+    unseen.leave();
+    page.visibilityState = "visible";
+    does("visibilitychange");
+    await unseen.settle();
+    expect([file.asked, note()]).toEqual([1, null]);
   });
 
   it("ends when somebody turns out to be signed in: it is gone in the same draw, so that the site's own dialog finds the page free", async () => {
