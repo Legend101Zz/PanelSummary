@@ -124,8 +124,12 @@ block than the live one. 6: item 4.
 
 **Undo** `sudo cp <backup folder>/site-before-step4.conf <site file>`, then item 7. Not while step 4 is live.
 
-Good to know: the API's own log still has a line for each `/cards/s/...` that it answers, for 14 days. Such an address opens the picture of page 1 with the
-title and the names, never the manga, and only as long as its link is on. The link itself is not in that log.
+Good to know: the API's own log has a line for each request under `/cards/s/`, with its time and status, and with `(hidden)` in the place of the secret part. That
+holds for an API that `-m app.serve` starts, as step 3 has it.
+
+nginx still logs the whole address of a request that it refuses before it looks at any `location`: one with more than 8 KB of cookies (`400`), or one of a
+broken program (`414`, `505`). Nothing needs doing: our own cookie is small, and the log is gone after 14 days. Who finds a link there all the same asks its
+maker to turn it off and make a new one.
 
 ## Step 3: Make the new release ready
 
@@ -228,7 +232,13 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
 5. **A secret link, by hand.** The owner makes one for a private manga of their own and sends it to themselves in a chat. The chat shows page 1 with the title. In a
    private window the link opens the manga, and its pages turn. The owner turns the link off: at the next page the private window says "This manga is not
-   here."
+   here." Then, on the server, each address that this prints ends in `(hidden)`. If one does not, the API was not started
+   with `-m app.serve`:
+
+   ```sh
+   sudo journalctl -u <api service> --since "1 hour ago" | grep /cards/s/
+   ```
+
 6. The check of step 2 once more. It still prints nothing.
 
 **Undo** Nothing to undo.
