@@ -89,10 +89,10 @@ def test_every_other_address_stands_as_it_is(address):
 
 
 def test_an_address_written_in_code_many_times_takes_no_time():
-    begun = time.monotonic()
+    begun = time.process_time()
     for address in (f"/{'%25' * 20_000}", f"/%{'25' * 30_000}", "/cards" * 10_000, "cards/m/" * 10_000, f"/cards{'/' * 60_000}"):
         without_the_secret(address)
-    assert time.monotonic() - begun < 1
+    assert time.process_time() - begun < 1
 
 
 # --- the real command ---
