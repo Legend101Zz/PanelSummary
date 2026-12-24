@@ -39,8 +39,15 @@ The Privacy page names no such log. So from now on it writes no slow command of 
 LOOK: does MongoDB run at another company (its address begins with `mongodb+srv`)? Then these lines may not be allowed, and the Privacy page is not true: it
 says that no other service is part of the app. Tell the owner, and do not go on with step 5 before the page names that company.
 
-LOOK: does `systemctl cat mongod` show nothing? Then MongoDB runs in a container on this server, and items 2 and 3 have no file to work on. Item 1 counts all the
-same, but only until MongoDB restarts: **do it again after each restart of the container.** For item 4, its log is what `docker logs` shows.
+LOOK: does `systemctl cat mongod` show nothing? Then MongoDB runs in a container on this server, and items 2 to 4 do not fit it: `logRotate`
+answers `ok: 1` there, but the old lines stay, and Docker deletes none by age. Do item 1, then empty the log (**NEEDS A YES**; `<container>` is its name in
+`docker ps`), and **do both again after each restart of the container**:
+
+```sh
+sudo truncate -s 0 "$(sudo docker inspect -f '{{.LogPath}}' <container>)"
+```
+
+(Not tried with Docker itself.) If it says `cannot open ''`, Docker keeps this log in another place: find that before you go on.
 
 1. In mongosh, where `db.getName()` says `<DB_NAME>`: in another database it does nothing. It counts at once, and until MongoDB restarts:
 
@@ -186,7 +193,9 @@ maker to turn it off and make a new one.
    From step 5 on, a backup holds the secret links too. So nobody but you may read that folder.
 2. Do item 1 of step 6 in `STEP3-GO-LIVE.md`, all four parts, with the `<new release folder>` of this page. **The Python packages go into a new environment in
    the new folder.** There is a new one, `resvg-py`, that draws the pictures.
-3. LOOK: is `MemoryMax` of the API a number (`systemctl show <api service> -p MemoryMax`)? With `sudo systemctl edit <api service>`, write `MemoryMax=` and that number
+3. LOOK: does `free -h` show 3.6 GB or more under `available`, while nobody draws? That is what own keys need, and 0.6 GB for a picture. With less, write
+   `RELAY_MAX_CONCURRENCY=1` into the files of the runner and the worker: then 2 GB are enough. With less than that, begin with "Pictures off, links stay", below.
+4. LOOK: is `MemoryMax` of the API a number (`systemctl show <api service> -p MemoryMax`)? With `sudo systemctl edit <api service>`, write `MemoryMax=` and that number
    plus 629145600 under `[Service]`, in the place of the line of step 3.
 
 **Check** This draws one picture with the new environment. It prints a number above 10000:
@@ -257,24 +266,22 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
 **Do and check**, from your own computer:
 
-1. **Nobody is told a secret address.**
-
-   ```sh
-   curl -sI https://<the live site>/s/x | grep -iE '^HTTP|referrer-policy|x-robots-tag|cache-control'
-   ```
-
-   `404`, `referrer-policy: no-referrer`, `x-robots-tag: noindex` and `cache-control: no-store`. A second line `referrer-policy` that says anything else: item 6
-   of step 2, at once.
-2. **What a chat app sees**, without a script and a cookie:
+1. **What a chat app sees**, without a script and a cookie, and how long the server draws:
 
    ```sh
    curl -s https://<the live site>/m/<public id> | grep -oE '<meta property="og:(title|image)"[^>]*>'
-   curl -s -o /dev/null -w '%{http_code} %{content_type}\n' https://<the live site>/api/cards/m/<public id>.png
+   for n in 1 2 3 4 5; do
+     curl -s -o /dev/null -w '%{http_code} %{content_type} %{time_total}\n' https://<the live site>/api/cards/m/<public id>/$n.png
+   done
    ```
 
-   Two lines, with the title of the manga and an address that begins with `https://<the live site>/api/cards/`. Then `200 image/png`.
-   No tags, or a wrong address: step 4. `500`: the package of step 3 is missing. `503`: once more in 10 seconds.
-3. **A private manga is as one that does not exist.**
+   Two lines, with the title of the manga and an address that begins with `https://<the live site>/api/cards/`. Then five times `200 image/png` and the seconds.
+   **Under 4 is good.** (A Mac with nothing else to do takes 0.3 to 1.)
+   - No tags, or a wrong address: step 4. `500`: the package of step 3 is missing. `404` or `422`: that page is not there, or can't be drawn. Look at another.
+   - 4 or more, or `503`: the server is slow, or had much to do. (`503` means more than 10 seconds, now or a short time ago. Such a page is tried again after
+     5 minutes, and later each time that it is too slow again.) Do it once more in 5 minutes, while nobody draws, with the numbers of other pages: a picture that
+     was drawn is kept, and comes at once. If it stays so: "Pictures off, links stay", below.
+2. **A private manga is as one that does not exist.**
 
    ```sh
    for id in <private id> ffffffffffffffffffffffff <public id>; do
@@ -284,9 +291,20 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
    The first two lines are the same, the third is another. If the first two are not: look at the two answers. A header with a number that is new each time (of a
    CDN) does no harm. If anything else differs, **go back to step 3** and tell the person who knows the code.
-4. **A secret link, by hand.** On the page of a private manga of their own the owner presses "Share", "Make a secret link" and "Copy link", and sends the link to
-   themselves in a chat. The chat shows page 1 with the title. In a private window the link opens the manga, and its pages turn. The owner presses "Turn off this
-   link" and "Turn it off": at the next page the private window says "This manga is not here." Then, on the server:
+3. **A secret link, by hand.** On the page of a private manga of their own the owner presses "Share", "Make a secret link" and "Copy link", and sends the link to
+   themselves in a chat. (It ends in `?part=...`, like every shared address. That is right: it names the part that was shared.) The chat shows page 1 with the
+   title. In a private window the link opens the manga, and its pages turn.
+
+   What does its page tell a browser? The next line waits for the link: paste it (nothing shows) and press Enter. So it stands in no command and no history.
+
+   ```sh
+   read -rs link; printf 'url = "%s"\n' "$link" | curl -sI -K - | grep -iE '^HTTP|referrer-policy|x-robots-tag|cache-control'; unset link
+   ```
+
+   `200`, `referrer-policy: no-referrer`, `x-robots-tag: noindex` and `cache-control: no-store`. A second line `referrer-policy` that says anything else: item 6
+   of step 2, at once.
+
+   The owner presses "Turn off this link" and "Turn it off": at the next page the private window says "This manga is not here." Then, on the server:
 
    ```sh
    sudo journalctl -u <api service> --since "1 hour ago" | grep /cards/s/
@@ -298,17 +316,32 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
    The second prints nothing. If it names a file, a real link was logged: step 2.
    The third says `0`. If not, the screens wrote a link into their log when a request broke: tell the person who knows the code.
    In all three cases "End all secret links at once", below.
-5. **The limit.** About 20 times `404`, and about 10 times `429`:
+4. **The limit.** About 20 times `404`, and about 10 times `429`:
 
    ```sh
    for i in $(seq 30); do curl -s -o /dev/null -w '%{http_code}\n' https://<the live site>/api/cards/m/ffffffffffffffffffffffff.png; done | sort | uniq -c
    ```
 
-6. The check of step 2 once more, with a new `<word>`.
+5. The check of step 2 once more, with a new `<word>`.
 
 **Undo** Nothing to undo.
 
 ---
+
+# Pictures off, links stay
+
+For when drawing is too much for the server. The links go on, and a chat shows the title without a picture. In the `<site file>`, as the first line of the block
+`location ^~ /api/cards/`:
+
+```nginx
+    return 404;     # pictures off
+```
+
+Then `sudo nginx -t`, and only if it says `test is successful`: `sudo systemctl reload nginx`
+
+**Check** `https://<the live site>/api/cards/m/<public id>.png` answers 404, and `https://<the live site>/m/<public id>` answers 200.
+
+**On again** Take the line out, test and reload in the same way. So that the pages that were too slow are tried at once: `sudo rm -rf "<storage folder>/cache/cards"`
 
 # End all secret links at once
 
