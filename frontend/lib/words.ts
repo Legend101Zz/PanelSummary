@@ -1244,7 +1244,57 @@ export const SHARED = {
   shared: " shared ",
   withYou: " with you",
   feed: "Read the feed",
+  /** What a chat calls the link: the manga, or one page of it. */
+  tagTitle: (title: string, page: number): string => (page > 1 ? `${title}, page ${page}` : title),
   tagLine: (author: string | null | undefined, handle: string | null): string => `Read it as a manga. ${madeByLine(author, handle)}`.trim(),
+} as const;
+
+/** The share menu, and the button that opens it. */
+export const SHARE = {
+  share: "Share",
+  /** The menu is loaded when somebody wants it. */
+  notLoaded: "The share menu could not be loaded. Try again.",
+  label: (title: string): string => `Share ${title}`,
+  preview: "How the link looks in a chat",
+  what: "What to share",
+  manga: "Whole manga",
+  page: (n: number): string => `This page (page ${n})`,
+  link: "Link",
+  copy: "Copy link",
+  copied: "Copied!",
+  burst: "SNAP!",
+  toldCopied: "Link copied.",
+  /** The browser did not let us: the link stands marked in its field. */
+  notCopied: "Your browser did not copy the link. It is selected here, so you can copy it yourself.",
+  to: "Share to",
+  whatsapp: "WhatsApp",
+  x: "X",
+  telegram: "Telegram",
+  email: "Email",
+  more: "More…",
+  moreName: "More: the share menu of this device",
+  public: "Public: it also shows in the feed.",
+  private: "This manga is private.",
+  privateLine: "Only people with this link can read it. It never shows in the feed.",
+  make: "Make a secret link",
+  making: "Making the link",
+  none: "There is no link yet, so nobody else can open it.",
+  toldMade: "The secret link is ready.",
+  notMade: "Making the link did not work. Try again.",
+  off: "Turn off this link",
+  offLine: "Turning it off breaks every copy of this link you shared. You can make a new one after.",
+  offAsk: "Turn off this link?",
+  offYes: "Turn it off",
+  offNo: "Keep the link",
+  goingOff: "Turning it off",
+  toldOff: "The link is off.",
+  notOff: "The link is still on. Try again.",
+  /** What is true could not be read. */
+  notKnown: "We could not tell if there is a secret link.",
+  /** The same after a press on Make or Turn off. */
+  unclear: "We could not tell if this worked.",
+  again: "Try again",
+  signedOut: "You are not signed in here any more.",
 } as const;
 
 /** The kicker over a title for a person who did not make the book: "Book by Jane Austen · made by @sample". */

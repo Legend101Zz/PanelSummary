@@ -14,7 +14,7 @@ const PLAIN: Metadata = { robots: { index: false } };
 export function shareTags(kind: "manga" | "link", book: SharedBook | null, page: number, origin: string | null): Metadata {
   const picture = !book ? null : kind === "manga" ? `${sharedHref(book.id, page)}.png` : book.card ? `/s/${book.card}.png` : null;
   if (!book || !picture || !origin) return book && kind === "manga" ? {} : PLAIN;
-  const title = page > 1 ? `${book.title}, page ${page}` : book.title;
+  const title = SHARED.tagTitle(book.title, page);
   const description = SHARED.tagLine(book.author, book.maker);
   const images = [{ url: `${API_URL.startsWith("/") ? origin : ""}${API_URL}/cards${picture}`, width: 1200, height: 630, type: "image/png", alt: title }];
   return {

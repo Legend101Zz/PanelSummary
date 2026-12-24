@@ -3,6 +3,8 @@
 /** Page 1 is the manga itself. */
 export const sharedHref = (bookId: string, page = 1): string => (page > 1 ? `/m/${bookId}/${page}` : `/m/${bookId}`);
 
+export const linkHref = (link: string): string => `/s/${link}`;
+
 /** The page an address asks for: anything that is no page number asks for page 1. Whether that page is drawn is another question. */
 export const pageAsked = (piece: string | undefined): number => (/^[1-9]\d{0,3}$/.test(piece ?? "") ? Number(piece) : 1);
 

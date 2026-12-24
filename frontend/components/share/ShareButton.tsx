@@ -1,0 +1,89 @@
+"use client";
+
+import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { anotherModalOpen } from "@/components/account/deleteAccount";
+import { usePresence } from "@/components/account/presence";
+import { Button, ShareIcon, cx, type ButtonProps } from "@/components/ui";
+import type { BookAccess } from "@/lib/api";
+import { FEATURES } from "@/lib/features";
+import { SHARE } from "@/lib/words";
+import { loadMenu, loadedMenu } from "./menuFile";
+import type { ShareSubject } from "./ShareMenu";
+import styles from "./ShareButton.module.css";
+
+/** How long the words stand that say that the menu did not come. */
+const PROBLEM_MS = 6000;
+
+/**
+ * Whether this person can share a manga: a public one everybody, a private one its maker alone. Not one whose first page was never drawn or that the site owner
+ * hid: no link opens those. A manga that is read with a secret link has none either; the reader knows that.
+ */
+export const canShare = (book: Pick<BookAccess, "visibility" | "mine" | "undrawn" | "hidden"> | null | undefined): boolean =>
+  FEATURES.share && !!book && !book.undrawn && !book.hidden && (book.visibility === "public" || book.mine);
+
+/** The menu for a button: what to do on a press, what loads the menu ahead, and the menu itself. What it shares is what was on the screen at the press. */
+export function useShare(book: ShareSubject, page?: number, onChange?: () => void) {
+  const [state, setState] = useState<"rest" | "loading" | "failed">("rest");
+  const [open, setOpen] = useState(false);
+  const [shown, setShown] = useState<{ nth: number; book: ShareSubject; page?: number; from: HTMLElement } | null>(null);
+  const { mounted, closing } = usePresence(open);
+
+  useEffect(() => {
+    if (state !== "failed") return;
+    const timer = window.setTimeout(() => setState("rest"), PROBLEM_MS);
+    return () => window.clearTimeout(timer);
+  }, [state]);
+
+  const press = (e: MouseEvent<HTMLElement>) => {
+    const from = e.currentTarget;
+    const show = () => {
+      setState("rest");
+      // the person has gone on while it was loaded: to another card, or into another dialog
+      if (!from.isConnected || from.closest("[inert]") || anotherModalOpen(document)) return;
+      setShown((s) => ({ nth: (s?.nth ?? 0) + 1, book, page, from }));
+      setOpen(true);
+    };
+    if (loadedMenu()) return show();
+    setState("loading");
+    loadMenu().then(show, () => setState("failed"));
+  };
+  const ahead = () => void loadMenu().catch(() => undefined);
+  const Menu = loadedMenu();
+
+  return {
+    state,
+    press,
+    ahead: { onPointerEnter: ahead, onFocus: ahead },
+    menu: mounted && shown && Menu ? createPortal(<Menu key={shown.nth} book={shown.book} page={shown.page} onChange={onChange} onClose={() => setOpen(false)} returnFocusTo={shown.from} closing={closing} />, document.body) : null,
+  };
+}
+
+export interface ShareButtonProps extends Pick<ButtonProps, "size" | "fullWidth"> {
+  book: ShareSubject;
+  /** The page that is on the screen, where one is. */
+  page?: number;
+  /** The menu found or made something that the page around it does not know: read the book again. */
+  onChange?: () => void;
+  className?: string;
+}
+
+/** Opens the share menu. Where there is no room for the word, the place around it takes it away (`--share-word: none`); the name stays. */
+export function ShareButton({ book, page, onChange, size, fullWidth, className }: ShareButtonProps): ReactNode {
+  const { state, press, ahead, menu } = useShare(book, page, onChange);
+  return (
+    <>
+      <span className={cx(styles.root, fullWidth && styles.full, className)}>
+        <Button size={size} fullWidth={fullWidth} className={styles.button} accessibleName={SHARE.share} aria-haspopup="dialog" iconStart={<ShareIcon size={20} />} loading={state === "loading"} onClick={press} {...ahead}>
+          <span className={styles.word}>{SHARE.share}</span>
+        </Button>
+        {state === "failed" ? (
+          <span role="alert" className={styles.problem}>
+            {SHARE.notLoaded}
+          </span>
+        ) : null}
+      </span>
+      {menu}
+    </>
+  );
+}

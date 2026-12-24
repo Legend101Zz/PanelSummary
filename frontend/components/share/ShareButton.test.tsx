@@ -1,0 +1,148 @@
+import type { ReactElement } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { BookDetail } from "@/lib/api";
+import { FEATURES } from "@/lib/features";
+import { addressed, elementsWith, emptyPage, stage } from "@/lib/testing/stage";
+import { Button } from "@/components/ui";
+import { ShareButton, canShare } from "./ShareButton";
+import type { ShareMenuProps, ShareSubject } from "./ShareMenu";
+
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+vi.mock("react-dom", async (original) => ({ ...(await original<typeof import("react-dom")>()), createPortal: (node: unknown) => node }));
+vi.mock("@/lib/features", async (original) => ({ FEATURES: { ...(await original<typeof import("@/lib/features")>()).FEATURES, share: true } }));
+
+/** The menu's own file: how often it was asked for, and whether it comes. */
+const file = vi.hoisted(() => ({ asked: 0, lost: false, held: null as Promise<void> | null, menu: null as (() => null) | null }));
+const Menu = () => null;
+vi.mock("./menuFile", () => ({
+  loadedMenu: () => file.menu,
+  loadMenu: async () => {
+    if (file.menu) return;
+    file.asked++;
+    await file.held;
+    if (file.lost) throw new Error("no line");
+    file.menu = Menu;
+  },
+}));
+
+const BOOK: ShareSubject = { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "public", feed_edition_id: "e1" };
+let site: ReturnType<typeof addressed>;
+let another: object | null;
+
+beforeEach(() => {
+  Object.assign(file, { asked: 0, lost: false, held: null, menu: null });
+  Object.assign(FEATURES, { share: true });
+  another = null;
+  site = addressed("/feed");
+  vi.stubGlobal("window", emptyPage({ window: site }).window);
+  vi.stubGlobal("document", emptyPage({ document: { querySelector: () => another } }).document);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+function button(props: { book?: ShareSubject; page?: number; onChange?: () => void } = {}) {
+  const s = stage(ShareButton, { book: BOOK, ...props });
+  const el = () => s.props(Button)!;
+  const opener = { isConnected: true, out: false, closest: () => (opener.out ? {} : null) };
+  return {
+    ...s,
+    el,
+    opener,
+    press: () => {
+      (el().onClick as (e: unknown) => void)({ currentTarget: opener });
+      s.draw();
+    },
+    menu: () => (s.all(Menu)[0] as unknown as ReactElement<ShareMenuProps> | undefined)?.props,
+    words: () => elementsWith(s.tree(), "role").filter((e) => e.props.role === "alert").map((e) => e.props.children).join(""),
+  };
+}
+
+describe("the Share button", () => {
+  it("has its name, also where only its picture is shown, and loads nothing by being there", async () => {
+    const b = button();
+    expect(b.el()).toMatchObject({ accessibleName: "Share", "aria-haspopup": "dialog" });
+    await b.settle();
+    expect([file.asked, b.menu()]).toEqual([0, undefined]);
+  });
+
+  it.each(["onPointerEnter", "onFocus"] as const)("%s loads the menu ahead, and says nothing when that fails", async (sign) => {
+    file.lost = true;
+    const b = button();
+    (b.el()[sign] as (e: unknown) => void)({});
+    await b.settle();
+    expect([file.asked, b.words(), b.menu()]).toEqual([1, "", undefined]);
+  });
+
+  it("a press loads it and opens it with the page that was on the screen at the press", async () => {
+    let come = () => {};
+    file.held = new Promise((r) => (come = r));
+    const b = button({ page: 3 });
+    b.press();
+    expect([b.el().loading, b.menu()]).toEqual([true, undefined]);
+    b.again({ book: BOOK, page: 4 }); // the page is turned while the menu is on its way
+    come();
+    await b.settle();
+    expect(b.el().loading).toBe(false);
+    expect(b.menu()).toMatchObject({ book: BOOK, page: 3, returnFocusTo: b.opener, closing: false });
+    b.again({ book: BOOK, page: 5 }); // and under the menu
+    expect(b.menu()!.page).toBe(3);
+  });
+
+  it("once it is loaded a press opens it at once, and each opening is a new menu", async () => {
+    const b = button();
+    b.press();
+    await b.settle();
+    const first = b.all(Menu)[0].key;
+    b.menu()!.onClose();
+    b.draw();
+    expect(b.menu()!.closing).toBe(true);
+    b.press();
+    expect([b.menu()!.closing, b.all(Menu)[0].key === first, file.asked]).toEqual([false, false, 1]);
+  });
+
+  it("the menu does not come: words by the button for a while, and the next press tries again", async () => {
+    file.lost = true;
+    const b = button();
+    b.press();
+    await b.settle();
+    expect([b.menu(), b.el().loading, b.words()]).toEqual([undefined, false, "The share menu could not be loaded. Try again."]);
+    site.later(6000);
+    b.draw();
+    expect(b.words()).toBe("");
+    file.lost = false;
+    b.press();
+    await b.settle();
+    expect(b.menu()).toBeTruthy();
+  });
+
+  it.each([
+    ["the card is not the one on the screen any more", (b: ReturnType<typeof button>) => void (b.opener.out = true)],
+    ["the button is gone", (b: ReturnType<typeof button>) => void (b.opener.isConnected = false)],
+    ["another dialog was opened", () => void (another = {})],
+  ])("does not open late, when %s", async (_, meanwhile) => {
+    let come = () => {};
+    file.held = new Promise((r) => (come = r));
+    const b = button();
+    b.press();
+    meanwhile(b);
+    come();
+    await b.settle();
+    expect(b.menu()).toBeUndefined();
+  });
+});
+
+describe("who has a Share button", () => {
+  const can = (over: Partial<BookDetail>) => canShare({ visibility: "public", mine: false, ...over });
+
+  it("everybody on a public manga, and the maker on a private one", () => {
+    expect([can({}), can({ mine: true }), can({ visibility: "private", mine: true })]).toEqual([true, true, true]);
+  });
+
+  it("nobody on a private manga of somebody else (the site owner reads those too), on one with no first page, and on one that was hidden", () => {
+    expect([can({ visibility: "private" }), can({ undrawn: true, mine: true }), can({ hidden: true, visibility: "private", mine: true }), canShare(null)]).toEqual([false, false, false, false]);
+  });
+
+  it("nobody while sharing is off", () => {
+    Object.assign(FEATURES, { share: false });
+    expect([can({}), can({ mine: true })]).toEqual([false, false]);
+  });
+});

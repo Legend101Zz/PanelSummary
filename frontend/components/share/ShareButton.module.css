@@ -1,0 +1,8 @@
+/* The Share button. The place around it sets --share-word: none and --share-width where only the icon has room, and --share-problem for the side its words open to. */
+.root { position: relative; display: inline-flex; }
+.full { display: flex; }
+.word { display: var(--share-word, inline); }
+.button.button { gap: var(--share-gap, 8px); width: var(--share-width, auto); padding-inline: var(--share-pad, 18px); }
+.full .button.button { width: 100%; }
+/* over what is around it: nothing moves, and it takes no press */
+.problem { position: absolute; z-index: 4; inset: var(--share-problem, calc(100% + 8px) auto auto 0); width: max-content; max-width: min(300px, calc(100vw - 32px)); padding: 8px 12px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); border-radius: var(--app-radius); background: var(--app-warn-bg); color: var(--app-ink); font-family: var(--app-font-ui); font-size: 16px; font-weight: 700; line-height: 1.3; text-align: center; pointer-events: none; }
