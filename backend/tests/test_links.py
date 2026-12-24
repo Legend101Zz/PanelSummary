@@ -300,7 +300,7 @@ def test_what_a_book_must_be_for_its_link_to_open_it(monkeypatch, tmp_path):
 
 
 @needs_mongo
-def test_a_link_tells_what_a_guest_is_told_of_a_public_manga(monkeypatch, tmp_path):
+def test_a_link_tells_what_its_page_shows_and_less_than_a_public_manga(monkeypatch, tmp_path):
     """The same book, first private and read with its link, then public and read without one."""
 
     async def scenario():

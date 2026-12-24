@@ -93,7 +93,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
   });
 
   it("says where the first handle comes from", () => {
-    expect(section("google")[1]).toContain("What people with a secret link see is under "Share links" below. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
+    expect(section("google")[1]).toContain("What people with a secret link see is under \"Share links\" below. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
   });
 
   it("does not say the Google id is only used to sign in and to know whose books are whose: the codes of the free pages and of a day's starts are made from it", () => {
