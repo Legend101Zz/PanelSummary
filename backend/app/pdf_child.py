@@ -1,4 +1,5 @@
-"""What runs in the process PDFs are opened in. ``app/pdf_process.py`` starts it and talks to it.
+"""What runs in the process PDFs are opened in, and in the one that draws the pictures beside shared links.
+``app/pdf_process.py`` starts them and talks to them.
 
 It knows nothing of the app: no web app, no database, no settings, and no secret in its environment. It takes one
 call after the other from the pipe, and ends when the pipe closes.
