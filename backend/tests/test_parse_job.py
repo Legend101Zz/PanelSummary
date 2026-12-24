@@ -383,6 +383,16 @@ def test_the_title_in_the_pdf_takes_the_place_of_the_file_name(monkeypatch, tmp_
 
 
 FILE_NAME = "Jane_Example-diary.pdf"
+HIDDEN_TITLE, HIDDEN_AUTHOR = "Microsoft Word - quarrel with my landlord final.docx", "Sam Machine"
+
+
+def _hiding_pdf() -> bytes:
+    """A PDF whose data names a file and the computer's user, and whose pages name nobody."""
+    import fitz
+
+    with fitz.open(stream=untitled_pdf(), filetype="pdf") as doc:
+        doc.set_metadata({"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR, "subject": "landlord", "keywords": "Machine"})
+        return doc.tobytes()
 
 
 async def _member_uploads(api) -> dict:
@@ -795,5 +805,47 @@ def test_a_runner_that_lost_its_lease_does_not_end_a_drawing_job(monkeypatch, tm
         await execute(job)
         now = await GenerationJob.get(job.id)
         assert (now.status, now.lease_owner, now.finished_at) == ("running", "another:1", None) and now.message != "Drawn"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_what_a_pdf_hides_about_itself_reaches_no_row_no_log_and_not_the_model(monkeypatch, tmp_path, caplog):
+    async def scenario(api, me):
+        from app.documents import BookSource, LibraryBook
+        from app.jobs.generate import _book_payload
+        from app.jobs.runner import execute
+
+        caplog.set_level(logging.INFO)
+        answer = (await api.post("/upload", files=_file(_hiding_pdf(), "my-tale.pdf"))).json()
+        await execute(await claim_next())  # the real parser
+        view = (await api.get(f"/books/{answer['book']['id']}")).json()
+        assert (view["status"], view["title"], view["author"]) == ("parsed", "my tale", "")
+        row, source = await LibraryBook.find_one(), await BookSource.find_one()
+        assert row.title_from_file is True  # others read "Untitled book"
+        payload = _book_payload(source)
+        assert (payload["title"], payload["author"]) == ("Untitled", "")
+        database = LibraryBook.get_motor_collection().database
+        rows = [await database[name].find().to_list(None) for name in await database.list_collection_names()]
+        assert not any(word in repr(rows) + repr(view) + caplog.text for word in ("Machine", "landlord"))
+
+    _as_member(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_names_that_an_earlier_release_took_do_not_come_back(monkeypatch, tmp_path):
+    """When the PDF is read again. What the model gets is what was read, not what the book row has."""
+
+    async def scenario():
+        from app.documents import BookSource, LibraryBook
+        from app.jobs.generate import _book_payload
+        from app.jobs.runner import execute
+
+        book, job = await _uploaded(_hiding_pdf())
+        await book.set({"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR})
+        await execute(job)
+        row = await LibraryBook.get(book.id)
+        assert (row.status, row.author, row.title_from_file) == ("parsed", "", True)
+        assert _book_payload(await BookSource.find_one())["author"] == ""
 
     _run(monkeypatch, tmp_path, scenario)
