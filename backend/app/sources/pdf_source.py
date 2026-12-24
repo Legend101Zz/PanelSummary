@@ -109,6 +109,7 @@ _FILE = re.compile(
     r"|epub|mobi|wpd|jpe?g|png|gif|tiff?|bmp|heic|webp|svg|psd)(?:[\W\d_]|(?:pages?|pp|pg|p)(?![^\W\d_]))*$",
     re.IGNORECASE,
 )
+_SUBTITLE = re.compile(r"\s*:|\s+[-\u2013]\s+")
 
 
 def _clean(text: str) -> str:
@@ -147,6 +148,16 @@ def _stands(name: str, pages: list[str]) -> bool:
     letters = r"\s*".join(map(re.escape, "".join(words)))
     shown = re.compile(rf"(?<!\S){letters}(?!\S)" if len(words) > 1 else rf"^{letters}$", re.MULTILINE)
     return bool(words) and any(shown.search(page) for page in pages)
+
+
+def _title_that_stands(said: str, pages: list[str]) -> str:
+    """The whole of it, or what comes before its first colon or dash: many covers show only that."""
+    if _stands(said, pages):
+        return said
+    part = _SUBTITLE.split(said, maxsplit=1)[0]
+    # Not "Microsoft Word", nor the letter of a drive: ``match`` looks at how it begins. Nor a number: pages have those.
+    is_a_name = not _FILE.match(said) and any(c.isalpha() for c in part)
+    return part if is_a_name and _stands(part, pages) else ""
 
 
 def _authors_that_stand(said: str, pages: list[str]) -> str:
@@ -333,7 +344,7 @@ def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> Parsed
             parser=PARSER_NAME,
             page_count=doc.page_count,
             # Empty when no page names one: never what the PDF hides, nor the name it is stored under.
-            title=said_title if _stands(said_title, naming_pages) else _at_most(MAX_NAME, title.strip()),
+            title=_title_that_stands(said_title, naming_pages) or _at_most(MAX_NAME, title.strip()),
             author=_authors_that_stand(said_author, naming_pages) or _at_most(MAX_NAME, author.strip()),
             sections=sections,
             units=units,

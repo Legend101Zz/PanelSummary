@@ -403,6 +403,42 @@ def test_a_name_in_the_outline_that_stands_on_no_page_is_no_title(tmp_path):
     assert parse_pdf(_hiding(tmp_path / "book.pdf", says, ["THE OLD MILL"], outline=["The Old Mill"])).title == "The Old Mill"
 
 
+def _title(tmp_path, hidden: str, lines: list[str]) -> str:
+    path = _hiding(tmp_path / "book.pdf", {"title": hidden}, lines)
+    told = parse_pdf(path).title
+    assert parse_pdf(path, {"title": hidden}).title == parse_pdf(path, {"title": told}).title == told  # a book from before, twice
+    return told
+
+
+@pytest.mark.parametrize("hidden, lines, told", [
+    ("The Old Mill: How a River Fed a Town", ["A Note", "The Old Mill"], "The Old Mill"),
+    ("The Old Mill - Second Edition", ["A Note", "THE OLD", "MILL"], "The Old Mill"),
+    ("The Old Mill \u2013 A Story", ["A Note", "The Old Mill"], "The Old Mill"),
+    ("The Old Mill : A Story", ["A Note", "The Old Mill"], "The Old Mill"),
+    ("Millstones: A Story", ["A Note", "Millstones"], "Millstones"),
+    ("The Old Mill: A Story - Second Edition", ["A Note", "The Old Mill"], "The Old Mill"),  # up to the first of them
+    ("The Old Mill - Sam Machine.pdf", ["A Note", "The Old Mill"], "The Old Mill"),
+    ("The Old Mill: A Story", ["A Note", "The Old Mill", "A Story"], "The Old Mill: A Story"),  # the whole stands
+])  # fmt: skip
+def test_a_title_counts_up_to_its_colon_when_only_that_part_stands(tmp_path, hidden, lines, told):
+    """Many covers show the title and leave out what follows it, or show that in other words."""
+    assert _title(tmp_path, hidden, lines) == told
+
+
+@pytest.mark.parametrize("hidden, lines", [
+    ("The Old Mill: A Story", ["A Note", "The New Mill", "A Story"]),  # only what follows it stands
+    ("Millstones: A Story", ["A Note", "About millstones and rivers"]),  # one word, inside a line
+    ("Well-Known Mills", ["A Note", "Well"]),  # no dash between two words
+    (": A Story", ["A Note", "The Old Mill"]),
+    ("10 - quarrel", ["A Note", "10"]),  # the number of a page
+    ("10:30 to the Mill", ["A Note", "10"]),
+    ("Microsoft Word - quarrel", ["A Note", "Microsoft Word"]),
+    ("C:\\letters\\quarrel", ["A Note", "C"]),
+])  # fmt: skip
+def test_a_part_of_a_title_has_to_stand_by_the_same_rule(tmp_path, hidden, lines):
+    assert _title(tmp_path, hidden, lines) == "A Note"
+
+
 def _section_names(tmp_path, outline: list[str], lines: list[str] = (), **where) -> list[str]:
     return [section.title for section in parse_pdf(_hiding(tmp_path / "book.pdf", {}, lines, outline=outline, **where)).sections]
 
