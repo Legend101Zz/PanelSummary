@@ -399,7 +399,8 @@ on the live site. Run it after every change to the policy, the middleware, `next
 ## The shared pages: `share-check.mjs`
 
 Opens `/m/{book}`, `/m/{book}/{page}` and `/s/{link}` of a **production build** and checks what a chat app, a stranger and a log get to see of them. It starts
-the web server itself (3150) and answers for the API itself (8150), so both ports must be free and nothing else is needed. Not in `run-set.mjs`, which runs
+the web server itself (3150) and answers for the API itself (8150), so both ports must be free and nothing else is needed. It does not test who may read what:
+that is the API's to say (`backend/tests/test_links.py`, `test_access_matrix.py`), and here the API is a stand-in. Not in `run-set.mjs`, which runs
 against the development server.
 
 ```zsh

@@ -2,6 +2,9 @@
 // to see of them. It starts the web server itself and stands in for the API (with the real page art of backend/samples), so it needs no database, no seed
 // and no model.
 //
+// So it does NOT test who may read what. The stand-in has a rule of its own (`answer`, below), and with the real gate wide open all of this would pass. It tests
+// what the screens and the web server make of the API's answers. The gate itself is tested in backend/tests/test_links.py and test_access_matrix.py.
+//
 //   cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
 //   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,who,secret,off,still,address,menu,shots]
 //
@@ -15,9 +18,9 @@
 //   pages     /99, /0, /abc, /-1, /1e3, /007 are page 1; what can be no link and no book is not here, and the API is not asked about it
 //   lost      an API that is down, says 503 or never answers: plain tags within 2 seconds, never an error page, and /m/ is not closed to search robots for it
 //   headers   what goes with /s/, also when it is not here, with HEAD and with a slash at the end
-//   who       in Chrome: a guest, a member and the maker, each with the three kinds of link and with the normal link of a private manga: who reads what, who is told
-//             who shared it, and who has a Share button
-//   secret    in Chrome, as a guest and as the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
+//   who       in Chrome: a guest, a member and the maker, each with the three kinds of link and with the normal link of a private manga: what each of them sees,
+//             who is told who shared it, and who has a Share button
+//   secret    in Chrome, as a guest, a member and the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
 //             the page that is not here. The link stands in no address and no header but the API's own, in no storage, no console line and no referrer
 //   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here. An answer about the link that is lost once
 //             costs nothing, and lost twice, the reload that is asked for opens the page that was wanted
@@ -126,22 +129,25 @@ function answer(path, { cookie = "", "x-share-link": link }, query = "") {
   if (path === "/auth/me") return { user: cookie.includes("ps_session") && !signedOut ? { id: "u", name: "Sample", handle: mine ? "writer" : "sample", email: "x@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null } : null, signup: "open", google: true, can_make: false, making: "owner", own_key: false, can_delete: false };
   if (path === "/links/me") return link === LINK && linkIsOn ? { book_id: PRIVATE, card: CARD } : made && link === made ? { book_id: OWN, card: cardOf(made) } : null;
   const byLink = link === LINK && linkIsOn ? PRIVATE : null;
+  /** Who has only the link is told less, in the same shape (`_NOT_BY_LINK` in backend/app/api). */
+  const only = (view, less) => (byLink && !mine ? { ...view, ...less } : view);
+  const ofEdition = { coverage: {}, scope: null, created_at: "", finished_at: null, active_seconds: null };
   const readable = (book) => books[book] && ((books[book].visibility === "public" && !books[book].undrawn) || (mine && !books[book].hidden) || byLink === book);
   const [, kind, name, more, n] = path.split("/");
   const book = kind === "books" ? name : name === NEWER ? REDRAWN : Object.keys(books).find((b) => editionOf(b) === name);
   if (!readable(book)) return null;
   if (kind === "books" && more === "report") return { ok: true };
   if (kind === "books" && !more) {
-    return {
+    return only({
       id: book, title: books[book].title, author: sample.book.author, status: "parsed", error: null, page_count: 22, word_count: 4775, section_count: 4, parser: "x", parse_job_id: null, created_at: sample.book.created_at,
       owner_handle: "writer", visibility: books[book].visibility, mine, can_edit: mine, can_make: mine, can_see_source: mine, sections: [], page_words: [], latest_edition: editionView(book), saved: false, feed_edition_id: books[book].undrawn ? null : editionOf(book),
       undrawn: !!books[book].undrawn, ...(mine ? { link: book === OWN ? made : null } : {}),
-    };
+    }, { page_count: 0, word_count: 0, section_count: 0, parser: "", created_at: "" });
   }
   const newer = { ...editionView(book), id: NEWER, status: "drawing", pages_accepted: 1, finished_at: null };
-  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), editionView(book)];
+  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), only(editionView(book), ofEdition)];
   if (name === NEWER) return more ? null : { ...newer, job: null, has_plan: true, plan_omitted: null, book: null, pages: pages.map((p) => ({ ...p, status: p.page_number === 2 ? "accepted" : "pending" })) };
-  if (kind === "editions" && !more) return { ...editionView(book), job: null, has_plan: true, plan_omitted: null, book: { title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : pages };
+  if (kind === "editions" && !more) return { ...only(editionView(book), ofEdition), job: null, has_plan: true, plan_omitted: null, book: only({ title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, { title: null, author: null, claims: undefined }), pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : pages };
   if (kind === "editions" && more === "pages") {
     const found = sample.pages.find((p) => p.page_number === Number(n));
     if (!found) return null;
@@ -448,8 +454,12 @@ const parts = {
         const { ctx, tab, seen } = await open({ cookie });
         heard = [];
         await tab.goto(WEB.origin + path);
-        if (reads) await drawn(tab, page);
-        else await tab.getByText("This manga is not here.").first().waitFor();
+        const shows = await Promise.any([drawn(tab, page).then(() => "the manga"), tab.getByText("This manga is not here.").first().waitFor().then(() => "that it is not here")]).catch(() => "neither the manga nor that it is not here");
+        if (shows !== (reads ? "the manga" : "that it is not here")) {
+          check(false, `${who} opens ${what}: the page shows ${shows}`);
+          await ctx.close();
+          continue;
+        }
         await quiet(tab);
         const strip = await tab.locator("[role=note]").allInnerTexts();
         const share = await shareButton(tab).count();
@@ -469,7 +479,7 @@ const parts = {
   async secret() {
     const leaks = [];
     const requests = [];
-    for (const [who, cookie] of [["a guest", ""], ["the maker", MAKER]]) {
+    for (const [who, cookie] of [["a guest", ""], ["a member", MEMBER], ["the maker", MAKER]]) {
       const { ctx, tab, seen } = await open({ cookie });
       const look = async (where) => {
         await quiet(tab);
