@@ -165,7 +165,13 @@ describe("the words beside Keep private, when there is a secret link", () => {
       expect(room).toContain("people with the link can read it");
       expect(room).toContain("also ends its secret link");
     }
-    expect(html({ mine: false })).not.toContain("secret link");
+    // the site owner on a member's manga: none of the maker's lines, and the same words with a link and without one
+    for (const visibility of ["public", "private"] as const) {
+      const theirs = html({ mine: false, visibility });
+      expect(theirs).not.toContain("people with the link can read it");
+      expect(theirs).not.toContain("also ends its secret link");
+      expect(html({ mine: false, visibility, link: LINK })).toBe(theirs);
+    }
     Object.assign(FEATURES, { share: false });
     expect(html({})).not.toContain("link");
   });
