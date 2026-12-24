@@ -511,7 +511,9 @@ export function RunPanel(p: RunPanelProps) {
       const title = failedPages.length > 0 ? `${drawnWords} ${plural(failedPages.length, "page")} could not be drawn.` : drawnWords;
       partialNote = (
         <RunNote icon={<ProblemIcon />} title={title} inline>
-          {missing.length === 1 ? `Page ${missing[0]} is missing.` : `Pages ${listNumbers(missing)} are missing.`} The story still reads, with a gap.
+          {missing.length === 1 ? `Page ${missing[0]} is missing.` : `Pages ${listNumbers(missing)} are missing.`}
+          {/* no page drawn: there is no story to read, and below no page that stays */}
+          {drawn > 0 ? " The story still reads, with a gap." : null}
         </RunNote>
       );
     } else {
@@ -558,7 +560,7 @@ export function RunPanel(p: RunPanelProps) {
       <p className={styles.soft}>Drawing is starting again, and these pages will be tried again.</p>
     ) : state === "partial" && !why && (!own || ways.own?.does === "draw") ? (
       <p className={styles.soft}>
-        {own ? `${OWN_KEY.retryOwn} tries` : "Retry failed pages tries"} the {missing.length > 0 ? "missing pages" : "run"} again. The pages that are drawn stay as they are.
+        {own ? `${OWN_KEY.retryOwn} tries` : "Retry failed pages tries"} the {missing.length > 0 ? "missing pages" : "run"} again.{drawn > 0 ? " The pages that are drawn stay as they are." : null}
         {own ? ` ${OWN_KEY.eachPage}` : free ? ` ${freeRetryNote(missing.length, free.state?.left ?? null)}` : null}
       </p>
     ) : null;

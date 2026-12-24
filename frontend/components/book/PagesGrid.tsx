@@ -190,8 +190,8 @@ function hintOf(state: BookPageState, drawn: number, total: number): string {
     case "queued":
       return drawn > 0 ? `${drawn} of ${total} drawn. Pick one to start reading there.` : "";
     case "partial":
-    case "stopped":
-      return `${drawn} of ${total} drawn. Pick one to start reading there.`;
+    case "stopped": // a run can end before a page is drawn: then there is none to pick
+      return `${drawn} of ${total} drawn.${drawn > 0 ? " Pick one to start reading there." : ""}`;
     case "finished":
       return "Pick one to start reading there.";
     case "review":
@@ -240,8 +240,7 @@ export function PagesGrid({
   if (edition.pages.length === 0) return null;
   const drawn = edition.pages.filter((p) => p.status === "accepted").length;
   const ranges = mangaRanges(edition.pages);
-  // a free manga can stop before a page is drawn: then there is none to pick
-  const hint = free && state === "stopped" && drawn === 0 ? `${drawn} of ${total} drawn.` : hintOf(state, drawn, total);
+  const hint = hintOf(state, drawn, total);
   return (
     <section className={styles.pages} aria-labelledby="pages-title">
       <div className={styles.pagesHead}>
