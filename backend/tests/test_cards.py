@@ -30,7 +30,7 @@ from app import pdf_process
 from app.card_child import FONTS, NotDrawable, _card, draw, parts_of
 from app.pdf_process import CARDS, PdfBusy, PdfTooHeavy, in_card_process, in_pdf_process
 from helpers import make_user, run_scenario
-from test_feed import NOW, _maker, _manga
+from test_feed import NOW, _edition, _maker, _manga
 from test_hiding import _hide
 from test_kept_books import _processed_book
 from test_links import _link, _switch, _turn_off
@@ -696,6 +696,43 @@ def test_a_page_that_is_not_drawn_has_no_picture(monkeypatch, tmp_path):
             assert (await api.get(f"/cards/m/{book.id}/2.png")).status_code == 200
             await other.set({"feed_edition_id": book.feed_edition_id})  # it is no edition of this book
             assert (await api.get(f"/cards/m/{other.id}/2.png")).status_code == 404
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_page_and_its_picture_are_of_one_edition_while_a_newer_one_is_drawn(monkeypatch, tmp_path):
+    """The page is what the reader draws: of the edition that the book names (``feed_edition_id``)."""
+
+    async def scenario():
+        from app.documents import Edition
+        from app.feed import enter_feed
+
+        writer = await _maker("writer")
+        public, private = await _drawn(writer), await _drawn(writer, "private")
+        address, link = await _card_of(writer, private), await _link(writer, private)
+        newer = {}
+        for book in (public, private):
+            newer[book.id] = await _edition(book, "drawing", {})
+            await _draw_page(newer[book.id], 2, BLUE_ALL_OVER)  # its page 1 is not drawn yet
+        await Edition.find_all().update({"$set": {"page_total": 3}})
+
+        async def shown(api, book, number: int, headers: dict) -> tuple[str, str]:
+            edition_id = (await api.get(f"/books/{book.id}", headers=headers)).json()["feed_edition_id"]
+            return edition_id, (await api.get(f"/editions/{edition_id}/pages/{number}", headers=headers)).json()["svg"]
+
+        async with await _as(None) as api:
+            for book, headers in ((public, {}), (private, {"X-Share-Link": link})):
+                for in_the_feed, first, second in ((book.feed_edition_id, RED_ALL_OVER, GREEN_ALL_OVER), (newer[book.id], BLUE_ALL_OVER, BLUE_ALL_OVER)):
+                    if in_the_feed == newer[book.id]:
+                        await _draw_page(in_the_feed, 1, BLUE_ALL_OVER)
+                        await enter_feed(str(book.id), in_the_feed, NOW)
+                    for number, inside in ((1, first), (2, second)):
+                        assert await shown(api, book, number, headers) == (in_the_feed, page_of(inside))
+                        picture = f"/cards/m/{book.id}/{number}.png" if book is public else f"/cards/s/{address}.png"
+                        on_it = (number, 3) if book is public else (None, 2)
+                        expected = card(page_of(inside if book is public else first), "Four Tales", "Hans Christian Andersen", "writer", *on_it)
+                        assert (await api.get(picture)).content == expected, (picture, in_the_feed)
 
     _run(monkeypatch, tmp_path, scenario)
 

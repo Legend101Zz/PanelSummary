@@ -138,6 +138,56 @@ def test_a_link_opens_its_book_and_no_other(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+
+@needs_mongo
+def test_the_book_tells_everybody_who_may_read_it_which_edition_is_in_the_feed(monkeypatch, tmp_path):
+    """The preview picture is of that one, so a shared page opens it too, also while a newer one is being drawn."""
+
+    async def scenario():
+        writer, reader = await _maker("writer"), await _maker("reader")
+        public, private = await _manga(writer), await _private(writer)
+        undrawn = await _insert_book(writer, visibility="public", feed_at=None)
+        newer = {str(book.id): await _edition(book, "drawing", {1: "pending", 2: "accepted"}) for book in (public, private, undrawn)}
+        link = await _link(writer, private)
+
+        async def told(person, book, sent=None) -> tuple[dict, list[str]]:
+            async with await _as(person) as api:
+                view = await api.get(f"/books/{book.id}", headers=_with(sent))
+                editions = await api.get(f"/books/{book.id}/editions", headers=_with(sent))
+            assert (view.status_code, editions.status_code) == (200, 200)
+            return view.json(), [edition["id"] for edition in editions.json()]
+
+        for person, book, sent in (
+            (None, public, None), (reader, public, None), (writer, public, None),
+            (None, private, link), (reader, private, link), (writer, private, None),
+        ):  # fmt: skip
+            view, listed = await told(person, book, sent)
+            assert view["feed_edition_id"] == book.feed_edition_id
+            assert sorted(listed) == sorted([book.feed_edition_id, newer[str(book.id)]])
+        view, listed = await told(writer, undrawn)
+        assert (view["feed_edition_id"], listed) == (None, [newer[str(undrawn.id)]])
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_an_edition_in_the_feed_that_is_none_of_the_books_is_told_as_it_is_kept(monkeypatch, tmp_path):
+    """An edition goes only when its book goes, so this comes of a change by hand. The view does not look it up: whoever reads
+    it finds it in the list of the editions, or takes another of that list."""
+
+    async def scenario():
+        writer = await _maker("writer")
+        other = await _manga(writer, title="other")
+        for kept in (str(ObjectId()), other.feed_edition_id, "x"):
+            book = await _manga(writer)
+            own = book.feed_edition_id
+            await book.set({"feed_edition_id": kept})
+            async with await _as(None) as api:
+                assert (await api.get(f"/books/{book.id}")).json()["feed_edition_id"] == kept
+                assert [edition["id"] for edition in (await api.get(f"/books/{book.id}/editions")).json()] == [own]
+
+    _run(monkeypatch, tmp_path, scenario)
+
 @needs_mongo
 def test_no_link_and_a_wrong_link_get_the_answer_of_an_unknown_id(monkeypatch, tmp_path):
     async def scenario():

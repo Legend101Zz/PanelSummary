@@ -81,6 +81,9 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User], 
         "hidden": book.hidden_at is not None and access.can_edit(book, viewer),
         # Its first page was never drawn, so nobody but the people who may edit the book finds it, whatever the switch says.
         "undrawn": access.is_undrawn(book),
+        # The edition that the feed and the preview pictures are of (app/feed.py), for the pages that a shared link opens. None:
+        # there is none yet. It is what the row says: whether the book still has that edition is not looked up here.
+        "feed_edition_id": book.feed_edition_id,
         "mine": access.owns(book, viewer),
         "saved": saved,
         "can_edit": access.can_edit(book, viewer),

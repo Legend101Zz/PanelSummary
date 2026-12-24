@@ -50,6 +50,18 @@ describe("what the web server asks about a public manga", () => {
     for (const page of [2, 4, 5, 99]) expect(await publicManga(B, page), String(page)).toEqual(found(1));
   });
 
+  it("that is the edition in the feed, which the picture is of, also while a newer one is being drawn", async () => {
+    says["/editions/new"] = { body: { id: "new", pages: [{ page_number: 2, status: "accepted" }] } };
+    says[`/books/${B}/editions`] = { body: [{ id: "new", pages_accepted: 1 }, ...EDITIONS.slice(1)] };
+    says[`/books/${B}`] = { body: { ...BOOK, feed_edition_id: "shown" } };
+    expect([await publicManga(B, 3), await publicManga(B, 2)]).toEqual([found(3), found(1)]);
+    // one that is not in the list, or none: the newest with a drawn page
+    for (const feed_edition_id of ["gone", null]) {
+      says[`/books/${B}`] = { body: { ...BOOK, feed_edition_id } };
+      expect([await publicManga(B, 3), await publicManga(B, 2)], String(feed_edition_id)).toEqual([found(1), found(2)]);
+    }
+  });
+
   it("a manga without an edition opens at page 1", async () => {
     says[`/books/${B}/editions`] = { body: [] };
     expect(await publicManga(B, 3)).toEqual(found(1));

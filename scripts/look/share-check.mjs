@@ -61,6 +61,7 @@ const PRIVATE = id(2);
 const HIDDEN = id(3);
 const UNDRAWN = id(4);
 const NONE = id(5);
+const REDRAWN = id(9);
 const DOWN = { 503: id(6), hangs: id(7), drops: id(8) };
 const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const OFF_LINK = LINK.replace("sEcret", "tUrned");
@@ -78,6 +79,7 @@ const books = {
   [PRIVATE]: { title: "A private manga", visibility: "private" },
   [HIDDEN]: { title: "A hidden manga", visibility: "private", hidden: true },
   [UNDRAWN]: { title: "A manga with no page", visibility: "public", undrawn: true },
+  [REDRAWN]: { title: "A manga that is drawn anew", visibility: "public" },
   ...Object.fromEntries(TITLED.map((b) => [b.id, { title: b.title, visibility: "public" }])),
 };
 let linkIsOn = true;
@@ -91,6 +93,8 @@ let badPage = 0;
 let heard = [];
 
 const editionOf = (book) => `${"e".repeat(12)}${book.slice(12)}`;
+/** A newer edition, of which page 2 is drawn and page 1 is not: the feed and the pictures still have the one before. */
+const NEWER = `${"f".repeat(12)}${REDRAWN.slice(12)}`;
 const pages = sample.pages.map(({ page_number, section_id, status, attempts, beat, error }) => ({ page_number, section_id, status: page_number === 5 ? "failed" : status, attempts, beat, error }));
 const editionView = (book) => ({
   ...Object.fromEntries(["status", "page_total", "pages_accepted", "pages_failed", "coverage", "totals", "created_at", "finished_at", "timings"].map((k) => [k, sample.edition[k]])),
@@ -104,16 +108,18 @@ function answer(path, { cookie = "", "x-share-link": link }) {
   const byLink = link === LINK && linkIsOn ? PRIVATE : null;
   const readable = (book) => books[book] && ((books[book].visibility === "public" && !books[book].undrawn) || (mine && !books[book].hidden) || byLink === book);
   const [, kind, name, more, n] = path.split("/");
-  const book = kind === "books" ? name : Object.keys(books).find((b) => editionOf(b) === name);
+  const book = kind === "books" ? name : name === NEWER ? REDRAWN : Object.keys(books).find((b) => editionOf(b) === name);
   if (!readable(book)) return null;
   if (kind === "books" && more === "report") return { ok: true };
   if (kind === "books" && !more) {
     return {
       id: book, title: books[book].title, author: sample.book.author, status: "parsed", error: null, page_count: 22, word_count: 4775, section_count: 4, parser: "x", parse_job_id: null, created_at: sample.book.created_at,
-      owner_handle: "writer", visibility: books[book].visibility, mine, can_edit: mine, can_make: mine, can_see_source: mine, sections: [], page_words: [], latest_edition: editionView(book), saved: false,
+      owner_handle: "writer", visibility: books[book].visibility, mine, can_edit: mine, can_make: mine, can_see_source: mine, sections: [], page_words: [], latest_edition: editionView(book), saved: false, feed_edition_id: books[book].undrawn ? null : editionOf(book),
     };
   }
-  if (kind === "books" && more === "editions") return [editionView(book)];
+  const newer = { ...editionView(book), id: NEWER, status: "drawing", pages_accepted: 1, finished_at: null };
+  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), editionView(book)];
+  if (name === NEWER) return more ? null : { ...newer, job: null, has_plan: true, plan_omitted: null, book: null, pages: pages.map((p) => ({ ...p, status: p.page_number === 2 ? "accepted" : "pending" })) };
   if (kind === "editions" && !more) return { ...editionView(book), job: null, has_plan: true, plan_omitted: null, book: { title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, pages };
   if (kind === "editions" && more === "pages") {
     const found = sample.pages.find((p) => p.page_number === Number(n));
@@ -322,6 +328,8 @@ const parts = {
       const { status, body } = await ask(`/m/${PUBLIC}/${page}`);
       check(status === 200 && tagsOf(body)["og:url"] === `${WEB.origin}/m/${PUBLIC}`, `/m/{book}/${page} is page 1 (${status}, ${tagsOf(body)["og:url"]})`);
     }
+    const anew = tagsOf((await ask(`/m/${REDRAWN}/3`)).body)["og:image"];
+    check(anew === `${API.origin}/cards/m/${REDRAWN}/3.png`, `page 3 of the edition in the feed is there while a newer one is being drawn, which has none (${anew})`);
     for (const path of ["/s/short", `/s/${LINK}.`, `/s/${LINK}a`, `/s/${LINK.slice(1)}`, `/s/..%2Flinks%2Fme`, `/s/%00`, "/s", `/s/${LINK}/2`, "/m", "/m/abc", `/m/${PUBLIC.toUpperCase().replace("1", "A")}`, "/m/..%2Fauth%2Fme", `/m/${PUBLIC}/3/x`]) {
       const [{ status, body }, asked] = await askedOfApi(() => ask(path));
       check(asked.length === 0 && status === 404 && tagsOf(body).robots === "noindex", `${path.replace(LINK, "<link>")}: a real 404, and nobody was asked (${status}, ${asked.length})`);
@@ -553,7 +561,7 @@ const parts = {
         await drawn(tab, pages.length);
         const after = await count();
         const sum = moved.reduce((n, m) => n + m.by, 0);
-        check(empty < 2500 && shown < 3500 && !before && after === strips && sum < 0.001, `the book answers after 4 s, ${who} at ${width}: the empty screen ends after ${empty} ms, page 1 is there after ${shown} ms, moved ${sum.toFixed(4)}${sum ? ` (${moved.map((m) => `${m.by.toFixed(4)} ${m.what}`).join(" | ")})` : ""}; ${after ? "the strip comes with the next page" : "no strip"}`);
+        check(empty < 2500 && shown < 3500 && !before && after === strips && sum < 0.0001, `the book answers after 4 s, ${who} at ${width}: the empty screen ends after ${empty} ms, page 1 is there after ${shown} ms, moved ${sum.toFixed(4)}${sum ? ` (${moved.map((m) => `${m.by.toFixed(4)} ${m.what}`).join(" | ")})` : ""}; ${after ? "the strip comes with the next page" : "no strip"}`);
         await ctx.close();
       }
     }
@@ -590,6 +598,12 @@ const parts = {
     await drawn(tab, 4);
     back = await toFeedAndBack();
     check(back === `/m/${PUBLIC}/4?debug=1, Page 4 of ${pages.length}`, `opened at page 3 and read to page 4, Back opens page 4 (${back})`);
+    heard = [];
+    await tab.goto(`${WEB.origin}/m/${REDRAWN}/3`);
+    await quiet(tab);
+    const third = await drawn(tab, 3).then(() => true, () => false);
+    const opened = [...new Set(heard.filter((r) => r.fromBrowser && r.method === "GET").map((r) => /^\/editions\/(\w+)/.exec(r.url)?.[1]).filter(Boolean))];
+    check(third && opened.join() === editionOf(REDRAWN) && at() === `/m/${REDRAWN}/3`, `while a newer edition is being drawn, the reader opens the one in the feed, as the picture (${opened.map((e) => (e === NEWER ? "the newer" : "the one in the feed"))}, ${at()})`);
     for (const page of ["99", "007", "5", "abc"]) {
       await tab.goto(`${WEB.origin}/m/${PUBLIC}/${page}`);
       await drawn(tab, 1);

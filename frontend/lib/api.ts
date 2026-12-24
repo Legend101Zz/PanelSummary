@@ -77,6 +77,8 @@ export interface BookAccess {
   undrawn?: boolean;
   /** The site owner hid it (backend/app/hiding.py): `visibility` is "private" then, and its maker can't change that. Only its maker and the site owner are told. */
   hidden?: boolean;
+  /** The edition that the feed and the preview pictures are of. Null while page 1 was never drawn. */
+  feed_edition_id?: string | null;
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -803,8 +805,12 @@ export const withLink = (link: string) => {
 
 export const ACTIVE_EDITION: readonly EditionStatus[] = ["queued", "understanding", "planning", "drawing"];
 export const isActive = (status: EditionStatus | undefined | null) => !!status && ACTIVE_EDITION.includes(status);
-/** The edition of a shared page: the newest that has a drawn page, as in the feed. The newest of all can be one that is only being drawn. */
-export const editionShown = <E extends Pick<Edition, "pages_accepted">>(editions: E[]): E | undefined => editions.find((e) => e.pages_accepted > 0) ?? editions[0];
+/**
+ * The edition of a shared page: the one in the feed (`feed_edition_id` of the book), which its preview picture is of too. Where that is not known, or is none
+ * of these, the newest that has a drawn page. The newest of all can be one that is only being drawn.
+ */
+export const editionShown = <E extends Pick<Edition, "id" | "pages_accepted">>(editions: E[], inFeed?: string | null): E | undefined =>
+  editions.find((e) => e.id === inFeed) ?? editions.find((e) => e.pages_accepted > 0) ?? editions[0];
 
 // ---------------------------------------------------------------------------
 // Server status (GET /status). Never holds a key, a token or a database URL.

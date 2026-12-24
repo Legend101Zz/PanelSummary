@@ -216,11 +216,60 @@ describe("the page and the address of a public manga", () => {
     expect(server.asked.filter((a) => /edition e[90]/.test(a))).toEqual([]);
   });
 
-  it("the book page's reader still opens the newest of all", async () => {
-    server.editions = [{ id: "e9", pages_accepted: 0 }, { id: "e1", pages_accepted: 4 }];
-    at(`/books/${B}/read`);
-    await open(null).settle();
-    expect(server.asked).toContain("edition e9");
+  describe("the edition that the feed and the preview picture are of", () => {
+    const opened = () => server.asked.filter((a) => /edition e/.test(a)).map((a) => a.split("edition ")[1]);
+    beforeEach(() => {
+      // a newer one is being drawn: page 2 is there already, page 1 is not
+      server.editions = [{ id: "e9", pages_accepted: 1 }, { id: "e1", pages_accepted: 4 }];
+    });
+
+    it("is the one that opens, as the book names it, for everybody", async () => {
+      for (const mine of [false, true]) {
+        server.book = book({ feed_edition_id: "e1", mine });
+        for (const [shared, person] of [[PUBLIC, GUEST], [SECRET, GUEST], [{ ...PUBLIC, book: null, signedIn: true }, MEMBER]] as const) {
+          server.asked = [];
+          await open(shared, person).settle();
+          expect(opened()).toEqual(["e1"]);
+        }
+      }
+    });
+
+    it("without one, or with one that is not in the list, it is the newest that has a drawn page", async () => {
+      for (const feed_edition_id of [undefined, null, "e5", "x"]) {
+        server.book = book({ feed_edition_id });
+        server.asked = [];
+        await open().settle();
+        expect(opened(), String(feed_edition_id)).toEqual(["e9"]);
+      }
+    });
+
+    it("a book that does not answer, or not soon, keeps nobody waiting, and nothing changes when it answers late", async () => {
+      server.book = lost();
+      await open().settle();
+      expect(opened()).toEqual(["e9"]);
+      let answer = () => {};
+      server.held = new Promise((r) => (answer = r));
+      server.book = book({ feed_edition_id: "e1" });
+      server.asked = [];
+      const s = open();
+      await s.settle();
+      expect(opened()).toEqual([]);
+      site.later(2000);
+      await s.settle();
+      expect([opened(), s.art()]).toEqual([["e9"], ['<svg id="p1"/>']]);
+      answer();
+      await s.settle();
+      expect(opened()).toEqual(["e9"]);
+    });
+
+    it("the book page's reader still opens the newest of all, and waits for no book", async () => {
+      server.editions = [{ id: "e9", pages_accepted: 0 }, { id: "e1", pages_accepted: 4 }];
+      server.book = book({ feed_edition_id: "e1" });
+      server.held = new Promise(() => {});
+      at(`/books/${B}/read`);
+      await open(null).settle();
+      expect(opened()).toEqual(["e9"]);
+    });
   });
 
   it("a page that is not there or not drawn is page 1, also where the web server could not say so", async () => {

@@ -41,15 +41,16 @@ async function asStranger(work: (read: Read) => Promise<Shared>, headers: Record
   }
 }
 
-async function readBook(read: Read, id: string): Promise<SharedBook> {
-  const { title, author, owner_handle } = await read<BookDetail>(`/books/${id}`);
+async function told(id: string, book: Promise<BookDetail>): Promise<SharedBook> {
+  const { title, author, owner_handle } = await book;
   if (typeof title !== "string") throw new Error("The API answered without a book");
   return { id, title, author, maker: owner_handle };
 }
 
-async function drawnPage(read: Read, id: string, page: number): Promise<number> {
+async function drawnPage(read: Read, id: string, page: number, book: Promise<BookDetail>): Promise<number> {
   if (page === 1) return 1;
-  const edition = editionShown(await read<Edition[]>(`/books/${id}/editions`));
+  const [editions, { feed_edition_id }] = await Promise.all([read<Edition[]>(`/books/${id}/editions`), book]);
+  const edition = editionShown(editions, feed_edition_id);
   const pages = edition ? (await read<EditionDetail>(`/editions/${edition.id}`)).pages : [];
   return pages.some((p) => p.page_number === page && p.status === "accepted") ? page : 1;
 }
@@ -59,7 +60,8 @@ async function drawnPage(read: Read, id: string, page: number): Promise<number> 
 export const publicManga = cache(
   (id: string, asked: number): Promise<Shared> =>
     asStranger(async (read) => {
-      const [book, page] = await Promise.all([readBook(read, id), drawnPage(read, id, asked)]);
+      const answer = read<BookDetail>(`/books/${id}`);
+      const [book, page] = await Promise.all([told(id, answer), drawnPage(read, id, asked, answer)]);
       return { book, page };
     }),
 );
@@ -69,7 +71,7 @@ export const linkedManga = cache(
     asStranger(
       async (read) => {
         const { book_id, card } = await read<LinkedBook>("/links/me");
-        return { book: { ...(await readBook(read, book_id)), card }, page: 1 };
+        return { book: { ...(await told(book_id, read(`/books/${book_id}`))), card }, page: 1 };
       },
       { "X-Share-Link": link },
     ),

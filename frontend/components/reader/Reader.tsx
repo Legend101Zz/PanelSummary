@@ -114,6 +114,8 @@ interface Way {
 const PLAIN = { getBook, listEditions, getEdition, loadPage };
 /** So long nothing is shown on a shared page to a person who may be the maker, while the book does not say whose it is. */
 const WHOSE_MS = 1500;
+/** So long the choice of the edition waits for the book, which names the one in the feed. Shorter, so that the page is there when the empty screen ends. */
+const IN_FEED_MS = 1000;
 /** After so long an answer about a secret link that got lost is asked for once more. */
 const AGAIN_MS = 1000;
 /** The browser shows an address again that it had already: a reload, or Back. */
@@ -204,20 +206,22 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
 
   const onShared = !!shared;
   const { saves, keep: keepSave, anew: savesAnew } = useSaves();
+  const inFeed = useRef<Promise<string | null | undefined>>(undefined);
   useEffect(() => {
     savesAnew();
-    read
-      .getBook(bookId)
+    const answer = read.getBook(bookId);
+    inFeed.current = answer.then((b) => b.feed_edition_id, () => null);
+    answer
       .then((b) => setBook(b))
       .catch((e) => onShared && (isGone(e) ? setFatal("missing") : setLate(true)));
   }, [bookId, read, onShared, savesAnew]);
 
   useEffect(() => {
     if (editionId) return;
-    read
-      .listEditions(bookId)
-      .then((list) => {
-        const found = onShared ? editionShown(list) : list[0];
+    const soon = onShared && Promise.race([inFeed.current, new Promise<null>((r) => window.setTimeout(() => r(null), IN_FEED_MS))]);
+    Promise.all([read.listEditions(bookId), soon])
+      .then(([list, shown]) => {
+        const found = onShared ? editionShown(list, shown || null) : list[0];
         if (found && link && openedAgain()) setPos({ page: readPosition(found.id) ?? 1, panel: 0 });
         if (found) setEditionId(found.id);
         else setFatal("empty");
