@@ -10,6 +10,7 @@ Design rules:
 - A PDF with no extractable text raises ``NoTextError`` — it is never
   silently turned into an empty book.
 - What a PDF says about itself has a limit: it goes out with every list of books.
+- What a PDF hides counts for nothing: a title or an author from its data is taken only when a page shows it.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Optional
 
 import fitz  # PyMuPDF
 
@@ -32,6 +34,11 @@ MAX_PAGES = 3000
 MAX_SECTIONS = 1000
 MAX_NAME = 300  # letters in the title and in the author
 MAX_SECTION_TITLE = 200
+# The data of a PDF can name the computer's user as its author and a file as its title, and no page shows that. So what it
+# says counts only when the words stand side by side on one of the first pages, where a book names itself: in 158 books and
+# papers, every title and author that stood on any page stood on one of the first 15. A single word proves little in the
+# middle of a text ("Rose", "Report"): it has to be a line of its own.
+NAMING_PAGES = 15
 
 
 class NoTextError(ValueError):
@@ -115,6 +122,42 @@ def _at_most(limit: int, text: str) -> str:
     return whole_words[1].rstrip() if whole_words else text[:limit]
 
 
+def _bare(text: str) -> str:
+    """The text, line by line, without what two spellings of one name may differ in: capitals, accents, ligatures and
+    other forms of a letter, punctuation, spaces."""
+    text = unicodedata.normalize("NFKD", text).casefold()
+    kept = (c if c == "\n" or unicodedata.category(c)[0] in "LMN" else " " for c in text if not unicodedata.combining(c))
+    return "\n".join(" ".join(line.split()) for line in "".join(kept).split("\n"))
+
+
+def _stands(name: str, pages: list[str]) -> bool:
+    """Whether one of these pages (as ``_bare`` gives them) shows the name: see ``NAMING_PAGES``. Any two of its letters may
+    have a space or the end of a line between them ("J. R." and "JR", a word that is parted), but it begins and ends with
+    a word."""
+    words = _bare(name).split()
+    letters = r"\s*".join(map(re.escape, "".join(words)))
+    shown = re.compile(rf"(?<!\S){letters}(?!\S)" if len(words) > 1 else rf"^{letters}$", re.MULTILINE)
+    return bool(words) and any(shown.search(page) for page in pages)
+
+
+def _authors_that_stand(said: str, pages: list[str]) -> str:
+    """The author as the PDF says it when a page shows all of it, also "Example, Jane" as "Jane Example"; else the names in it
+    that a page shows."""
+
+    def stands(name: str) -> bool:
+        turned = re.fullmatch(r"([^,]+),([^,]+)", name)
+        return _stands(name, pages) or (turned is not None and _stands(f"{turned[2]} {turned[1]}", pages))
+
+    if stands(said):
+        return said
+    names = []
+    for one in said.split(";"):
+        names += [one] if stands(one) else re.split(r",|&|\band\b", one, flags=re.IGNORECASE)
+    names = [name.strip() for name in names if name.strip()]
+    standing = [name for name in names if stands(name)]
+    return said if standing == names else "; ".join(standing)
+
+
 def _words(text: str) -> int:
     return len(text.split())
 
@@ -158,7 +201,9 @@ def _body_size(doc: fitz.Document) -> float:
     return counter.most_common(1)[0][0]
 
 
-def parse_pdf(path: str | Path) -> ParsedSource:
+def parse_pdf(path: str | Path, said: Optional[dict[str, str]] = None) -> ParsedSource:
+    """``said``: a title and an author to judge in place of those in the PDF's data. That is how the names of a book that was
+    read by an earlier rule are looked at again (``app.migrate names``)."""
     path = Path(path)
     raw = path.read_bytes()
     doc = fitz.open(stream=raw, filetype="pdf")
@@ -173,10 +218,14 @@ def parse_pdf(path: str | Path) -> ParsedSource:
 
         # Collect paragraphs and heading markers in reading order.
         items: list[tuple[str, str, int]] = []  # (kind, text, page)
+        naming_pages: list[str] = []
         for page_index, page in enumerate(doc):
             page_no = page_index + 1
             buffer: list[str] = []
-            for text, size, starts_block in _page_lines(page):
+            lines = _page_lines(page)
+            if page_no <= NAMING_PAGES:
+                naming_pages.append(_bare("\n".join(text for text, _, _ in lines)))
+            for text, size, starts_block in lines:
                 if text == "" and starts_block:
                     if buffer:
                         items.append(("para", _clean("\n".join(buffer)), page_no))
@@ -243,8 +292,8 @@ def parse_pdf(path: str | Path) -> ParsedSource:
         for kind, text, page_no in merged:
             in_the_last_section = len(sections) == MAX_SECTIONS - 1 and current_paras
             if kind == "heading" and not in_the_last_section:
-                if page_no == 1 and not title and not sections:
-                    title = text
+                if page_no == 1 and not title and not sections and (not toc or _stands(text, naming_pages)):
+                    title = text  # not a name that only the outline has: that can be the name of a file as well
                 flush()
                 current_title = text
                 continue
@@ -259,13 +308,14 @@ def parse_pdf(path: str | Path) -> ParsedSource:
         if not units:
             raise NoTextError("The PDF has no extractable body text.")
 
-        meta = doc.metadata or {}
+        said = (doc.metadata or {}) if said is None else said
+        said_title, said_author = (_at_most(MAX_NAME, (said.get(name) or "").strip()) for name in ("title", "author"))
         return ParsedSource(
             parser=PARSER_NAME,
             page_count=doc.page_count,
-            # Empty when the PDF names none: never the name it is stored under.
-            title=_at_most(MAX_NAME, ((meta.get("title") or "").strip() or title).strip()),
-            author=_at_most(MAX_NAME, (meta.get("author") or author).strip()),
+            # Empty when no page names one: never what the PDF hides, nor the name it is stored under.
+            title=said_title if _stands(said_title, naming_pages) else _at_most(MAX_NAME, title.strip()),
+            author=_authors_that_stand(said_author, naming_pages) or _at_most(MAX_NAME, author.strip()),
             sections=sections,
             units=units,
             word_count=sum(u.word_count for u in units),

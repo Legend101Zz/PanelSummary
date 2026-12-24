@@ -108,16 +108,6 @@ def test_units_are_bounded_and_carry_real_pages(parsed):
     assert not any("Chapter" in unit.text or "Jane Example" in unit.text for unit in parsed.units)
 
 
-def test_metadata_title_and_author_win(tmp_path: Path):
-    path = _book(tmp_path / "meta.pdf")
-    doc = fitz.open(path)
-    doc.set_metadata({"title": "Metadata Title", "author": "Meta Author"})
-    doc.saveIncr()
-    doc.close()
-    parsed = parse_pdf(path)
-    assert (parsed.title, parsed.author) == ("Metadata Title", "Meta Author")
-
-
 def test_blank_pdf_raises_no_text_error(tmp_path: Path):
     path = tmp_path / "blank.pdf"
     doc = fitz.open()
@@ -194,16 +184,21 @@ def test_a_book_with_too_many_letters_is_over_the_limit(tmp_path):
     assert told["blocking_reasons"][0].startswith("This book has 21,"), told["blocking_reasons"]
 
 
-@pytest.mark.parametrize("name, words", [
-    ("backend/samples/andersen/andersen-four-tales.pdf", 4775),
-    ("scripts/acceptance/books/civil-disobedience.pdf", 9339),
-    ("scripts/acceptance/books/happy-prince-and-other-tales.pdf", 16159),
-    ("scripts/acceptance/books/happy-prince-two-tales.pdf", 5794),
-    ("scripts/acceptance/books/on-a-piece-of-chalk.pdf", 8699),
-])  # fmt: skip
-def test_a_real_book_counts_its_words(name, words):
+@pytest.mark.parametrize("name, words, title, author", [
+    ("backend/samples/andersen/andersen-four-tales.pdf", 4775, "Four Tales by Hans Christian Andersen", "Hans Christian Andersen (Project Gutenberg eBook #1597)"),
+    ("scripts/acceptance/books/civil-disobedience.pdf", 9339, "On the Duty of Civil Disobedience", "Henry David Thoreau"),
+    ("scripts/acceptance/books/happy-prince-and-other-tales.pdf", 16159, "The Happy Prince and Other Tales", "Oscar Wilde"),
+    ("scripts/acceptance/books/happy-prince-two-tales.pdf", 5794, "The Happy Prince and Other Tales (first two tales)", "Oscar Wilde"),
+    ("scripts/acceptance/books/indian-why-stories-eight.pdf", 10767, "Seven Why Stories and a Trickster Tale", "Frank B. Linderman"),
+    ("scripts/acceptance/books/jataka-tales-thirteen.pdf", 7306, "Thirteen Jataka Tales", "Retold by Ellen C. Babbitt"),
+    ("scripts/acceptance/books/just-so-three-tales.pdf", 9419, "Three Just So Stories", "Rudyard Kipling"),
+    ("scripts/acceptance/books/on-a-piece-of-chalk.pdf", 8699, "On a Piece of Chalk", "Thomas Henry Huxley"),
+    ("scripts/acceptance/books/self-reliance.pdf", 10031, "Self-Reliance", "Ralph Waldo Emerson"),
+], ids=lambda value: Path(value).stem if str(value).endswith(".pdf") else "")  # fmt: skip
+def test_a_real_book_counts_its_words_and_has_its_names(name, words, title, author):
     parsed = parse_pdf(Path(__file__).parents[2] / name)
     assert parsed.word_count == words == sum(len(unit.text.split()) for unit in parsed.units)
+    assert (parsed.title, parsed.author) == (title, author)
 
 
 @pytest.mark.parametrize("passwords, locked", [({"user_pw": "a", "owner_pw": "b"}, True), ({"owner_pw": "b"}, False)], ids=["to open", "to change"])
@@ -224,8 +219,12 @@ def test_a_pdf_that_needs_a_password_says_so(tmp_path, passwords, locked):
 
 
 def _saying(path: Path, title: str, author: str, sections: list[str] = ()) -> Path:
-    """The book of these tests with this in its data, and with these sections in its outline, from page 2 on."""
+    """The book of these tests with this in its data and on its last page (as much of it as counts), and with these sections
+    in its outline, from page 2 on."""
     with fitz.open(_book(path.with_suffix(".plain"))) as doc:
+        page = doc.new_page(width=9000)
+        for row, name in enumerate((title, author)):
+            page.insert_text((LEFT, 100 + 100 * row), name[:300], fontsize=BODY)
         doc.set_metadata({"title": title, "author": author})
         if sections:
             doc.set_toc([[1, name, 2 + number] for number, name in enumerate(sections)])
@@ -287,6 +286,139 @@ def test_a_book_has_at_most_a_thousand_sections_and_loses_no_text(tmp_path, name
     assert [word for word in text.split() if word != "river"] == (
         "Text 1000 Name 1001 Text 1001 Name 1002 Text 1002 Name 1003 Text 1003".split()
     )
+
+
+# --- what a PDF hides about itself: its data names the computer's user, or a file, and nobody sees that on a page ---
+
+HIDDEN_TITLE, HIDDEN_AUTHOR = "Microsoft Word - quarrel with my landlord final.docx", "Sam Machine"
+
+
+def _hiding(path: Path, says: dict, lines: list[str] = (), *, page: int = 1, outline: list[str] = ()) -> Path:
+    """A PDF with this in its data. Its pages are plain text, but for these lines on one of them."""
+    with fitz.open() as doc:
+        for number in range(1, max(page, 3) + 1):
+            sheet = doc.new_page()
+            if number == page:
+                for row, line in enumerate(lines):
+                    sheet.insert_text((LEFT, 60 + 40 * row), line, fontsize=BODY)
+            sheet.insert_textbox(fitz.Rect(LEFT, 300, RIGHT, 700), _paragraph(f"page{number}", 150), fontsize=BODY)
+        doc.set_metadata(says)
+        if outline:
+            doc.set_toc([[1, name, 1 + number] for number, name in enumerate(outline)])
+        doc.save(path)
+    return path
+
+
+def _author(tmp_path, hidden: str, lines: list[str], **where) -> str:
+    """The author of a PDF that hides this one and has these lines, after a first page that names nobody."""
+    return parse_pdf(_hiding(tmp_path / "book.pdf", {"author": hidden}, lines, **{"page": 2, **where})).author
+
+
+def test_a_title_and_an_author_that_stand_on_no_page_do_not_count(tmp_path):
+    """The first page names both: those count. Nothing of the hidden ones is in what is kept."""
+    path = _book(tmp_path / "book.pdf")
+    with fitz.open(path) as doc:
+        doc.set_metadata({"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR, "subject": "Sam Machine", "keywords": "landlord"})
+        doc.saveIncr()
+    parsed = parse_pdf(path)
+    assert (parsed.title, parsed.author) == ("The Winter Statue", "Jane Example")
+    assert not any(word in repr(parsed.to_dict()) for word in ("Sam", "Machine", "Word", "landlord"))
+
+
+def test_with_no_name_on_the_first_page_either_there_is_none(tmp_path):
+    parsed = parse_pdf(_hiding(tmp_path / "book.pdf", {"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR}))
+    assert (parsed.title, parsed.author) == ("", "")
+
+
+def test_a_title_and_an_author_that_stand_on_a_page_count(tmp_path):
+    """They are taken as the data spells them, and before what the first page seems to say."""
+    path = _hiding(tmp_path / "book.pdf", {"title": "The Old Mill: A Tale", "author": "Jane Example"}, ["THE OLD MILL", "A tale", "by jane example"], page=2)
+    parsed = parse_pdf(path)
+    assert (parsed.title, parsed.author) == ("The Old Mill: A Tale", "Jane Example")
+
+
+@pytest.mark.parametrize("hidden, lines", [
+    ("Jane Example", ["written by JANE  EXAMPLE, of the mill"]),
+    ("Jane Example", ["a tale by Jane", "Example"]),
+    ("Jane Exampleton", ["a tale by Jane Example-", "ton"]),
+    ("Jane Example-Mill", ["a tale by Jane Example-", "Mill"]),
+    ("Jane O\u2019Example", ["Jane O'Example"]),
+    ("J. R. Example", ["J.R. Example"]),
+    ("JR Example", ["J. R. Example"]),
+    ("Example, Jane", ["Jane Example"]),
+    ("Example, Jane R.", ["Jane R Example"]),
+    ("Zo\u00eb Example", ["Zoe Example"]),
+    ("Zoe\u0308 Example", ["Zo\u00eb Example"]),
+    ("Jane Gri\ufb03n", ["Jane Griffin"]),
+    ("\uff2a\uff41\uff4e\uff45 Example", ["Jane Example"]),
+])  # fmt: skip
+def test_an_author_may_be_spelled_another_way_on_the_page(tmp_path, hidden, lines):
+    assert _author(tmp_path, hidden, lines) == hidden
+
+
+@pytest.mark.parametrize("hidden, lines", [
+    ("Ann Example", ["Joann Example", "Ann Examples"]),
+    ("Ann", ["The Anniversary"]),
+    ("Rose", ["the rose in the garden", "Rose Garden"]),
+    ("J. Example", ["Jane Example"]),
+    ("Jane Example", ["Jane Mary Example", "Example and Jane"]),
+    ("...", ["..."]),
+])  # fmt: skip
+def test_what_only_looks_like_the_hidden_author_does_not_count(tmp_path, hidden, lines):
+    assert _author(tmp_path, hidden, lines) == ""
+
+
+def test_a_name_of_one_word_must_be_a_line_of_its_own(tmp_path):
+    assert _author(tmp_path, "Rose", ["The Garden", "ROSE."]) == "Rose"
+    for title, line, told in (("Garden", "Garden", "Garden"), ("Report", "a report on the garden and on the mill beside the river", "")):
+        path = _hiding(tmp_path / "title.pdf", {"title": title}, [line], page=2)
+        assert parse_pdf(path).title == told
+
+
+@pytest.mark.parametrize("hidden, lines, told", [
+    ("Jane Example; Sam Machine", ["Jane Example"], "Jane Example"),
+    ("Sam Machine and Jane Example", ["Jane Example"], "Jane Example"),
+    ("Sam Machine, Jane Example & Max Sample", ["Jane Example", "Max Sample"], "Jane Example; Max Sample"),
+    ("Example, Jane; Machine, Sam", ["Jane Example"], "Example, Jane"),
+    ("Max Sample, Jane Example, and Ann Other", ["Ann Other", "Jane Example", "Max Sample"], "Max Sample, Jane Example, and Ann Other"),
+    ("Jane Example (sam.machine@example.test), Max Sample", ["Jane Example", "Max Sample"], "Max Sample"),
+    ("Sam Machine; Ann Machine", ["Jane Example"], ""),
+])  # fmt: skip
+def test_of_several_authors_those_count_that_stand_on_the_pages(tmp_path, hidden, lines, told):
+    assert _author(tmp_path, hidden, lines) == told
+
+
+def test_only_the_first_fifteen_pages_are_a_place_for_names(tmp_path):
+    assert _author(tmp_path, "Jane Example", ["Jane Example"], page=15) == "Jane Example"
+    assert _author(tmp_path, "Jane Example", ["Jane Example"], page=16) == ""
+
+
+def test_a_name_in_the_outline_that_stands_on_no_page_is_no_title(tmp_path):
+    """A program that joins PDFs writes the names of their files there."""
+    says = {"title": HIDDEN_TITLE}
+    outline = ["quarrel with my landlord final.pdf", "Part Two"]
+    parsed = parse_pdf(_hiding(tmp_path / "book.pdf", says, ["The Old Mill", "Jane Example"], outline=outline))
+    assert (parsed.title, parsed.author) == ("The Old Mill", "Jane Example")
+    assert parse_pdf(_hiding(tmp_path / "book.pdf", says, outline=outline)).title == ""
+    assert parse_pdf(_hiding(tmp_path / "book.pdf", says, ["THE OLD MILL"], outline=["The Old Mill"])).title == "The Old Mill"
+
+
+def test_the_names_that_an_earlier_rule_took_are_looked_at_again(tmp_path):
+    """They take the place of what the PDF says of itself: what stands on the pages stays, whichever way it was found."""
+    path = _hiding(tmp_path / "book.pdf", {"title": "The Old Mill", "author": "Jane Example"}, ["The Old Mill", "Jane Example"], page=2)
+    for title, author, told in (("The Old Mill", "Jane Example", ("The Old Mill", "Jane Example")), (HIDDEN_TITLE, HIDDEN_AUTHOR, ("", ""))):
+        parsed = parse_pdf(path, {"title": title, "author": author})
+        assert (parsed.title, parsed.author) == told
+
+
+def test_a_real_book_that_was_saved_anew_keeps_its_names(tmp_path):
+    """On a computer that writes its user and the name of the file into it."""
+    book = Path(__file__).parents[1] / "samples/andersen/andersen-four-tales.pdf"
+    with fitz.open(book) as doc:
+        doc.set_metadata({"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR})
+        doc.save(tmp_path / "saved-anew.pdf")
+    plain, anew = parse_pdf(book), parse_pdf(tmp_path / "saved-anew.pdf")
+    assert (anew.title, anew.author) == (plain.title, plain.author) == ("Four Tales by Hans Christian Andersen", "Hans Christian Andersen (Project Gutenberg eBook #1597)")
 
 
 # --- half of a character: an emoji takes two places in some PDFs, and what cut it in two left one that nobody can store ---
