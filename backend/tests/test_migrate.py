@@ -21,7 +21,7 @@ import pytest
 from bson import ObjectId
 from pymongo import MongoClient
 
-from helpers import run_scenario
+from helpers import heavy_pdf, run_scenario, untitled_pdf
 from test_preflight import MONGO_URL, _env, needs_mongo
 
 OWNER = "owner@example.test"
@@ -853,6 +853,147 @@ def test_leftovers_refuses_without_the_folder(leftovers, capsys):
     leftovers.folder.rmdir()
     assert migrate.main(["leftovers"]) == 2
     assert "STORAGE_DIR" in capsys.readouterr().err
+
+
+HIDDEN_TITLE, HIDDEN_AUTHOR = "Microsoft Word - quarrel with my landlord final.docx", "Sam Machine"
+
+
+def _pdf_with(word: str, *lines: str) -> bytes:
+    """A readable PDF that is like no other, with these lines on its page."""
+    import fitz
+
+    with fitz.open(stream=untitled_pdf(word)) as doc:
+        for row, line in enumerate(lines):
+            doc[0].insert_text((72, 400 + 40 * row), line)
+        return doc.tobytes()
+
+
+@pytest.fixture
+def names(monkeypatch, tmp_path, capsys, caplog):
+    """``names.add()`` stores a book as an earlier release read it, ``names.run()`` runs the command and gives its counts,
+    and ``names.rows()`` is everything that is stored."""
+    from app import migrate
+
+    name = _command_env(monkeypatch, tmp_path, OWNER_EMAIL="")
+    client = MongoClient(MONGO_URL)
+    database = client[name]
+
+    def add(pdf: bytes, title: str = HIDDEN_TITLE, author: str = HIDDEN_AUTHOR, *, source_title: str | None = None, **fields) -> ObjectId:
+        path = tmp_path / _pdf_named(pdf)
+        path.write_bytes(pdf)
+        row = _old_book(title, path.stem) | {"author": author, "pdf_path": str(path), "original_filename": "my-old_tale.pdf", **fields}
+        book_id = database["library_books"].insert_one(row).inserted_id
+        read = {"title": title if source_title is None else source_title, "author": author, "sections": [], "units": []}
+        database["book_sources"].insert_one({"book_id": str(book_id), "parser": "test", "content_hash": path.stem, **read})
+        return book_id
+
+    def run(*more: str) -> tuple[dict[str, int], str]:
+        caplog.clear()
+        assert migrate.main(["names", *more]) == 0
+        said = capsys.readouterr()
+        assert not any(word in said.out + said.err + caplog.text for word in ("Machine", "landlord", "Jane", "Mill", "tale", str(tmp_path)))
+        return {key: int(value) for key, value in (line.split(": ") for line in said.out.strip().splitlines())}, caplog.text
+
+    def rows() -> dict:
+        return {one: {row["_id"]: row for row in database[one].find()} for one in sorted(database.list_collection_names())}
+
+    try:
+        yield SimpleNamespace(database=database, add=add, run=run, rows=rows)
+    finally:
+        client.drop_database(name)
+        client.close()
+        _forget_settings()
+
+
+def _found(books: int, titles: int, authors: int, *, right: int = 0, at_work: int = 0, not_read: int = 0) -> dict[str, int]:
+    return {
+        "books": books, "books_with_a_hidden_title": titles, "books_with_a_hidden_author": authors, "books_put_right": right,
+        "books_at_work_left_alone": at_work, "books_not_read": not_read,
+    }  # fmt: skip
+
+
+@needs_mongo
+def test_names_puts_the_names_of_books_from_before_right(names):
+    """The book row, what was read from the PDF, and the reading notes, which the model made with those names."""
+    nameless = names.add(_pdf_with("green"))
+    named = names.add(_pdf_with("grey", "The Old Mill", "Jane Example"))
+    author_only = names.add(_pdf_with("white", "The Old Mill"), "The Old Mill")
+    notes = {"title": HIDDEN_TITLE, "author": HIDDEN_AUTHOR, "logline": "A quarrel."}
+    edition = names.database["editions"].insert_one({"book_id": str(nameless), "status": "complete"}).inserted_id
+    for kind, content in (("understanding", notes), ("plan", {"title": "stays"})):
+        names.database["edition_artifacts"].insert_one({"edition_id": str(edition), "kind": kind, "content": content})
+    names.database["book_understandings"].insert_one({"book_id": str(nameless), "edition_id": str(edition), "understanding": notes})
+
+    before = names.rows()
+    counts, log = names.run()
+    assert counts == _found(3, 2, 3) and names.rows() == before
+    assert f"book={nameless} title=yes author=yes" in log and f"book={author_only} title=no author=yes" in log
+
+    counts, _ = names.run("--write")
+    assert counts == _found(3, 2, 3, right=3)
+    want = before  # and nothing else is changed, or gone
+    want["library_books"][nameless] |= {"title": "my old tale", "title_from_file": True, "author": ""}
+    want["library_books"][named] |= {"title": "The Old Mill", "title_from_file": False, "author": "Jane Example"}
+    want["library_books"][author_only] |= {"author": ""}
+    read = {row["book_id"]: row for row in want["book_sources"].values()}
+    read[str(nameless)] |= {"title": "", "author": ""}
+    read[str(named)] |= {"title": "The Old Mill", "author": "Jane Example"}
+    read[str(author_only)] |= {"author": ""}
+    for row in [*want["edition_artifacts"].values(), *want["book_understandings"].values()]:
+        if row.get("kind") != "plan":
+            row["content" if "content" in row else "understanding"] |= {"title": "Untitled", "author": ""}
+    assert names.rows() == want
+
+    assert names.run("--apply")[0] == _found(3, 0, 0) and names.rows() == want  # as the other commands call it
+
+
+@needs_mongo
+def test_names_leaves_the_names_alone_that_the_pages_show(names):
+    """Also the sample, a title from a file name that only its maker sees, and one that the site owner has closed by hand."""
+    from app.samples import SAMPLES_DIR
+
+    names.add(_pdf_with("green", "THE OLD MILL", "by Jane Example"), "The Old Mill", "Example, Jane")
+    names.add(_pdf_with("grey"), "my old tale", "", source_title="", title_from_file=True)
+    names.add(_pdf_with("white", "The Old Mill"), "my old tale", "", source_title="The Old Mill", title_from_file=True)
+    sample = (SAMPLES_DIR / "andersen/andersen-four-tales.pdf").read_bytes()
+    names.add(sample, "Four Tales by Hans Christian Andersen", "Hans Christian Andersen (Project Gutenberg eBook #1597)")
+    names.database["library_books"].insert_one(_old_book("never read", "ab" * 32) | {"status": "failed"})
+    before = names.rows()
+    assert names.run("--write")[0] == _found(4, 0, 0) and names.rows() == before
+
+
+@needs_mongo
+def test_names_closes_a_file_name_that_an_earlier_release_showed_to_all(names):
+    book = names.add(_pdf_with("green"), "my old tale", "", source_title="")
+    assert names.run("--write")[0] == _found(1, 1, 0, right=1)
+    assert names.database["library_books"].find_one({"_id": book})["title_from_file"] is True
+
+
+@needs_mongo
+def test_names_never_touches_a_book_that_is_read_or_drawn_nor_one_it_cannot_read(names):
+    names.add(_pdf_with("green"), status="parsing")
+    for word, collection, row in (
+        ("grey", "editions", {"status": "drawing"}),
+        ("white", "editions", {"status": "awaiting_plan_review"}),
+        ("brown", "generation_jobs", {"status": "queued", "kind": "generate"}),
+    ):
+        names.database[collection].insert_one({"book_id": str(names.add(_pdf_with(word)))} | row)
+    broken, gone = names.add(b"%PDF " + HIDDEN_AUTHOR.encode()), names.add(_pdf_with("black"))
+    Path(names.database["library_books"].find_one({"_id": gone})["pdf_path"]).unlink()
+    before = names.rows()
+    counts, log = names.run("--write")
+    assert counts == _found(6, 4, 4, at_work=4, not_read=2) and names.rows() == before
+    assert f"not read: book={broken}" in log and f"not read: book={gone}" in log
+
+
+@needs_mongo
+def test_names_reads_a_pdf_with_the_limits_of_an_upload(names, monkeypatch):
+    """In the PDF process, and for as long as the parse job may."""
+    from app import migrate
+
+    monkeypatch.setattr(migrate, "READ_LIMIT_S", 1.0)
+    names.add(heavy_pdf())
+    assert names.run("--write")[0] == _found(1, 0, 0, not_read=1)
 
 
 def _forget_settings():

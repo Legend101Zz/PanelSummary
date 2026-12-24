@@ -165,9 +165,8 @@ async def _add_book(user: User, file: UploadFile) -> dict:
 
     if existing is None:
         name = uploads.clean_file_name(file.filename)
-        stem = Path(name).stem.replace("_", " ").replace("-", " ").strip()
         existing = LibraryBook(
-            title=stem or "Untitled",
+            title=uploads.title_of_file(name),
             title_from_file=True,
             original_filename=name,
             pdf_hash=pdf_hash,
