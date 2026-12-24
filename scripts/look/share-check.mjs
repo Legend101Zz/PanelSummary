@@ -14,23 +14,25 @@
 //   tags      the title, the picture and the rest stand whole in the head of the page, for each robot of the chats, for one that nobody knows, for one that says
 //             nothing and for a browser; also when the title is a stranger's trick
 //   alike     a private, a hidden, an undrawn and an unknown manga get the same answer to the byte (the id and the nonce taken out), also with the maker's
-//             own session; and so do a link that was turned off and one that never was
-//   pages     /99, /0, /abc, /-1, /1e3, /007 are page 1; what can be no link and no book is not here, and the API is not asked about it
+//             own session, and also when the address names a part (?part=) of the private one; and so do a link that was turned off and one that never was. A part that
+//             does not count (another manga's, unknown, malformed, twice, empty, very long, odd encodings) gives what there is without one
+//   pages     /99, /0, /abc, /-1, /1e3, /007 are page 1, also of the part that the address names; what can be no link and no book is not here, and the API is
+//             not asked about it
 //   lost      an API that is down, says 503 or never answers: plain tags within 2 seconds, never an error page, and /m/ is not closed to search robots for it
 //   headers   what goes with /s/, also when it is not here, with HEAD and with a slash at the end
 //   who       in Chrome: a guest, a member and the maker, each with the three kinds of link and with the normal link of a private manga: what each of them sees,
 //             who is told who shared it, and who has a Share button
 //   secret    in Chrome, as a guest, a member and the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
 //             the page that is not here. The link stands in no address and no header but the API's own, in no storage, no console line and no referrer
-//   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here. An answer about the link that is lost once
-//             costs nothing, and lost twice, the reload that is asked for opens the page that was wanted
+//   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here. A page is drawn at once, however late the answer
+//             about the link is, and also when it is lost. When a page itself is lost, the reload that is asked for opens it; when all is lost there is a button for it
 //   still     in Chrome: nothing moves when it is decided who is looking, for a guest, a member and the maker, wide and phone, also when the book answers late
-//   address   in Chrome: the address follows the page in the same entry of the history; Back and a reload open that page
+//   address   in Chrome: the address follows the page in the same entry of the history, and keeps the part that it names; Back and a reload open that page of it
 //   menu      in Chrome: the share menu, when the build has FEATURES.share on (else that there is no Share button anywhere). Who has the button; that the menu is
-//             loaded when somebody goes for it, and asks nobody but the site; the picture that is slow, or does not come; copying, also when the browser refuses; a
-//             secret link that is made and turned off, with answers that are lost or refused and a session that has ended; a manga that becomes private or public, and
-//             a link that ends, while it is open; keys, wheel and finger over it; every size, also low windows, a title of 300 letters and doubled text; and that
-//             nothing moves
+//             loaded when somebody goes for it, and asks nobody but the site; that every address in it names the part on the screen; the picture that is slow, or
+//             does not come; copying, also when the browser refuses; the line beside Keep private while nobody knows whether there is a link; a secret link that is
+//             made and turned off, with answers that are lost or refused and a session that has ended; a manga that becomes private or public, and a link that ends,
+//             while it is open; keys, wheel and finger over it; every size, also low windows, a title of 300 letters and doubled text; and that nothing moves
 //   shots     pictures, light and dark, wide and phone
 //
 // Last line: PASSED|FAILED: N ok, M failed. Pictures: <dir>
@@ -97,10 +99,15 @@ const books = {
   ...Object.fromEntries(TITLED.map((b) => [b.id, { title: b.title, visibility: "public" }])),
 };
 let linkIsOn = true;
-/** Milliseconds that the book's own answer to a browser takes. */
+/** Milliseconds that the book's own answer to a browser takes, or what it waits for. */
 let bookTakes = 0;
-/** So many questions of a browser about the link get a 503. */
+/** The book's own answer to a browser is a 503. */
+let bookFails = false;
+/** So many questions of a browser about the link get a 503, and so long the others take. */
 let linkFails = 0;
+let linkTakes = 0;
+/** This page is a 503 to a browser, and "all": everything is. */
+let lost = null;
 /** This page breaks the reader. */
 let badPage = 0;
 /** The link of OWN, when it is on, and how many there were. */
@@ -120,6 +127,10 @@ let heard = [];
 const editionOf = (book) => `${"e".repeat(12)}${book.slice(12)}`;
 /** A newer edition, of which page 2 is drawn and page 1 is not: the feed and the pictures still have the one before. */
 const NEWER = `${"f".repeat(12)}${REDRAWN.slice(12)}`;
+/** Another part of a manga that has one, older than the one in the feed: the first four pages, all drawn. */
+const PARTED = [PUBLIC, PRIVATE, OWN];
+const partOf = (book) => `${"d".repeat(12)}${book.slice(12)}`;
+const PART_PAGES = 4;
 const pages = sample.pages.map(({ page_number, section_id, status, attempts, beat, error }) => ({ page_number, section_id, status: page_number === 5 ? "failed" : status, attempts, beat, error }));
 const editionView = (book) => ({
   ...Object.fromEntries(["status", "page_total", "pages_accepted", "pages_failed", "coverage", "totals", "created_at", "finished_at", "timings"].map((k) => [k, sample.edition[k]])),
@@ -138,7 +149,8 @@ function answer(path, { cookie = "", "x-share-link": link }, query = "") {
   const ofEdition = { coverage: {}, scope: null, created_at: "", finished_at: null, active_seconds: null };
   const readable = (book) => books[book] && ((books[book].visibility === "public" && !books[book].undrawn) || (mine && !books[book].hidden) || byLink === book);
   const [, kind, name, more, n] = path.split("/");
-  const book = kind === "books" ? name : name === NEWER ? REDRAWN : Object.keys(books).find((b) => editionOf(b) === name);
+  const parted = PARTED.find((b) => partOf(b) === name);
+  const book = kind === "books" ? name : name === NEWER ? REDRAWN : (parted ?? Object.keys(books).find((b) => editionOf(b) === name));
   if (!readable(book)) return null;
   if (kind === "books" && more === "report") return { ok: true };
   if (kind === "books" && !more) {
@@ -149,12 +161,13 @@ function answer(path, { cookie = "", "x-share-link": link }, query = "") {
     }, { page_count: 0, word_count: 0, section_count: 0, parser: "", created_at: "" });
   }
   const newer = { ...editionView(book), id: NEWER, status: "drawing", pages_accepted: 1, finished_at: null };
-  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), only(editionView(book), ofEdition)];
+  const older = only({ ...editionView(book), id: partOf(book), page_total: PART_PAGES, pages_accepted: PART_PAGES }, ofEdition);
+  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), only(editionView(book), ofEdition), ...(PARTED.includes(book) ? [older] : [])];
   if (name === NEWER) return more ? null : { ...newer, job: null, has_plan: true, plan_omitted: null, book: null, pages: pages.map((p) => ({ ...p, status: p.page_number === 2 ? "accepted" : "pending" })) };
-  if (kind === "editions" && !more) return { ...only(editionView(book), ofEdition), job: null, has_plan: true, plan_omitted: null, book: only({ title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, { title: null, author: null, claims: undefined }), pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : pages };
+  if (kind === "editions" && !more) return { ...(parted ? older : only(editionView(book), ofEdition)), job: null, has_plan: true, plan_omitted: null, book: only({ title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, { title: null, author: null, claims: undefined }), pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : parted ? pages.slice(0, PART_PAGES) : pages };
   if (kind === "editions" && more === "pages") {
     const found = sample.pages.find((p) => p.page_number === Number(n));
-    if (!found) return null;
+    if (!found || (parted && found.page_number > PART_PAGES)) return null;
     const { spec: _spec, receipts: _receipts, warnings: _warnings, _id, edition_id: _edition, units: _units, ...page } = found;
     return { ...page, ...(found.page_number === 5 ? { status: "failed", svg: null } : {}), ...(found.page_number === badPage ? { panels: null } : {}), claim_details: [{ id: "c1", text: "A claim", source: [{ unit: "s1u1", page: 2 }] }], speakers: {}, sources: [] };
   }
@@ -187,8 +200,9 @@ const api = createServer((req, res) => {
   if (path.includes(DOWN.drops)) return req.socket.destroy();
   if (path.includes(DOWN.hangs) || req.headers["x-share-link"] === HANGS_LINK) return;
   if (path.includes(DOWN[503])) return res.writeHead(503, cors).end();
+  if (fromBrowser && (lost === "all" || (lost && path.endsWith(`/pages/${lost}`)))) return res.writeHead(503, cors).end();
   if (fromBrowser && path === "/links/me" && linkFails) return linkFails--, res.writeHead(503, cors).end();
-  if (path.startsWith("/cards/")) return void setTimeout(() => res.writeHead(cards.status, { ...cors, "content-type": "image/svg+xml" }).end(cards.status === 200 ? picture(path) : ""), cards.takes);
+  if (path.startsWith("/cards/")) return void setTimeout(() => res.writeHead(cards.status, { ...cors, "content-type": "image/svg+xml" }).end(cards.status === 200 ? picture(req.url) : ""), cards.takes);
   if (req.method === "POST" && path === `/books/${OWN}/link`) {
     let sent = "";
     req.on("data", (d) => (sent += d));
@@ -212,7 +226,10 @@ const api = createServer((req, res) => {
   }
   const body = answer(path, req.headers, req.url.split("?")[1]);
   const say = () => res.writeHead(body === null ? 404 : 200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(body ?? { detail: "Nothing is here." }));
-  if (fromBrowser && bookTakes && /^\/books\/\w+$/.test(path)) setTimeout(say, bookTakes);
+  const theBook = fromBrowser && /^\/books\/\w+$/.test(path);
+  if (theBook && bookFails) res.writeHead(503, cors).end();
+  else if (theBook && bookTakes) after(bookTakes, say);
+  else if (fromBrowser && path === "/links/me" && linkTakes) setTimeout(say, linkTakes);
   else if (fromBrowser && path === "/books" && takes.list) after(takes.list, say);
   else say();
 });
@@ -360,6 +377,9 @@ const parts = {
       [`/m/${PUBLIC}`]: { title: `${TITLE} | PanelSummary`, description: line, "og:title": TITLE, "og:description": line, "og:url": `${WEB.origin}/m/${PUBLIC}`, "og:image": `${API.origin}/cards/m/${PUBLIC}.png`, "og:image:width": "1200", "og:image:height": "630", "og:site_name": "PanelSummary", "twitter:card": "summary_large_image", "twitter:image": `${API.origin}/cards/m/${PUBLIC}.png`, robots: undefined },
       [`/m/${PUBLIC}/3`]: { title: `${TITLE}, page 3 | PanelSummary`, "og:title": `${TITLE}, page 3`, "og:url": `${WEB.origin}/m/${PUBLIC}/3`, "og:image": `${API.origin}/cards/m/${PUBLIC}/3.png`, robots: undefined },
       [`/s/${LINK}`]: { title: "A private manga | PanelSummary", "og:title": "A private manga", "og:url": undefined, "og:image": `${API.origin}/cards/s/${CARD}.png`, robots: "noindex" },
+      [`/m/${PUBLIC}?part=${partOf(PUBLIC)}`]: { title: `${TITLE} | PanelSummary`, "og:title": TITLE, "og:url": `${WEB.origin}/m/${PUBLIC}?part=${partOf(PUBLIC)}`, "og:image": `${API.origin}/cards/m/${PUBLIC}.png?part=${partOf(PUBLIC)}`, "twitter:image": `${API.origin}/cards/m/${PUBLIC}.png?part=${partOf(PUBLIC)}`, robots: undefined },
+      [`/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`]: { title: `${TITLE}, page 3 | PanelSummary`, "og:title": `${TITLE}, page 3`, "og:url": `${WEB.origin}/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`, "og:image": `${API.origin}/cards/m/${PUBLIC}/3.png?part=${partOf(PUBLIC)}`, robots: undefined },
+      [`/s/${LINK}?part=${partOf(PRIVATE)}`]: { title: "A private manga | PanelSummary", "og:title": "A private manga", "og:url": undefined, "og:image": `${API.origin}/cards/s/${CARD}.png?part=${partOf(PRIVATE)}`, robots: "noindex" },
     };
     for (const [path, tags] of Object.entries(want)) {
       for (const [name, agent] of Object.entries(agents)) {
@@ -389,13 +409,33 @@ const parts = {
     const bare = ({ status, headers, body }, name) =>
       JSON.stringify([status, headers.filter((h) => !/^(date|etag|content-length):/.test(h)).sort().join("\n"), body].join("\n")).replace(/nonce-[\w+/]{22}==/g, "nonce-").replace(/nonce=\\"[\w+/]{22}==\\"/g, "nonce").replace(/\\+"nonce\\+":\\+"[^"]*"/g, "nonce").split(name).join("<id>");
     for (const cookie of ["", MAKER, MEMBER]) {
-      for (const page of ["", "/3"]) {
+      for (const page of ["", "/3", `?part=${partOf(PRIVATE)}`, `/3?part=${editionOf(PRIVATE)}`]) {
         const seen = [];
         for (const book of [NONE, PRIVATE, HIDDEN, UNDRAWN]) seen.push(bare(await ask(`/m/${book}${page}`, cookie ? { Cookie: cookie } : {}), book));
         const differs = seen.findIndex((s) => s !== seen[0]);
         const at = differs < 0 ? 0 : [...seen[0]].findIndex((c, i) => c !== seen[differs][i]);
-        check(differs < 0 && seen[0].length > 5000 && /^"200/.test(seen[0]), `/m/{book}${page} with ${cookie || "no session"}: unknown, private, hidden and undrawn are alike to the byte (${seen[0].length})${differs < 0 ? "" : ` (${["", "private", "hidden", "undrawn"][differs]}: ...${seen[0].slice(at - 60, at + 60)}... and ...${seen[differs].slice(at - 60, at + 60)}...)`}`);
+        check(differs < 0 && seen[0].length > 5000 && /^"200/.test(seen[0]), `/m/{book}${page.replace(partOf(PRIVATE), "<a part of the private one>").replace(editionOf(PRIVATE), "<its part in the feed>")} with ${cookie || "no session"}: unknown, private, hidden and undrawn are alike to the byte (${seen[0].length})${differs < 0 ? "" : ` (${["", "private", "hidden", "undrawn"][differs]}: ...${seen[0].slice(at - 60, at + 60)}... and ...${seen[differs].slice(at - 60, at + 60)}...)`}`);
       }
+    }
+    // A part that does not count is as a word that means nothing. Next writes the address that was asked for into its page, so that is taken out of both.
+    const wrongFor = (own, P = partOf(own)) => ({ "a part of a private manga": `part=${partOf(own === PRIVATE ? OWN : PRIVATE)}`, "a part of another public one": `part=${editionOf(TITLED[0].id)}`, "an unknown one": `part=${NONE}`, "the manga's own id": `part=${own}`, "in capitals": `part=${P.toUpperCase()}`, "one letter short": `part=${P.slice(1)}`, "one letter more": `part=${P}0`, "with a line break": `part=${P}%0A`, "with a blank": `part=%20${P}`, "with a zero byte": `part=${P}%00`, "that is no text": "part=%FF%FE", "a way out of its place": "part=..%2F..%2Fauth%2Fme", "two of them": `part=${P}&part=${P}`, "one and an empty one": `part=${P}&part=`, "in brackets": `part[]=${P}`, empty: "part=", "no value": "part", "of 6000 letters": `part=${P.repeat(250)}` });
+    for (const [path, name, own] of [[`/m/${PUBLIC}`, "/m/{book}", PUBLIC], [`/m/${PUBLIC}/3`, "/m/{book}/3", PUBLIC], [`/s/${LINK}`, "/s/<link>", PRIVATE], [`/m/${PRIVATE}/3`, "/m/{a private one}/3", PRIVATE]]) {
+      const wrong = wrongFor(own);
+      const plain = async (query) => {
+        const got = await ask(`${path}?${query}`);
+        const text = bare(got, "<nothing>");
+        // the address stands in the page as Next's own path of it, and as the query in words
+        return [tagsOf(got.body), got.status, text.replaceAll("\\\\u0026", "&").replace(/\?[^"\\]*(?=\\+"\])/g, "?").replace(/__PAGE__\?\{.*?\}/g, "__PAGE__").replace(/\\*"searchParams\\*":\{.*?\}/g, "")];
+      };
+      const other = [];
+      let none;
+      for (const [what, query] of Object.entries(wrong)) {
+        none = await plain(query.replaceAll("part", "word")); // as long: in a long page Next names its files in another order
+        const got = await plain(query);
+        const at = got[2] === none[2] ? -1 : [...none[2]].findIndex((c, i) => c !== got[2][i]);
+        if (JSON.stringify(got.slice(0, 2)) !== JSON.stringify(none.slice(0, 2)) || at >= 0) other.push(`${what}: ${got[1]} ...${none[2].slice(at - 60, at + 60)}... and ...${got[2].slice(at - 60, at + 60)}...`);
+      }
+      check(!other.length && none[1] === (path.includes(PRIVATE) ? (await ask(`/m/${NONE}`)).status : 200), `${name} with a part that does not count (${Object.keys(wrong).length} kinds): the same status, tags and page as with none${other.length ? `, but not ${other.slice(0, 2).join(" | ")}` : ""}`);
     }
     const { body } = await ask(`/m/${PRIVATE}`, { Cookie: MAKER });
     check(isPlain(body) && !/private manga|writer/i.test(body), "a private manga gives the plain tags to its own maker too, and its page names neither title nor maker");
@@ -411,6 +451,15 @@ const parts = {
     for (const page of ["99", "0", "abc", "-1", "1e3", "007", "5", "1", "%20", "3%0A"]) {
       const { status, body } = await ask(`/m/${PUBLIC}/${page}`);
       check(status === 200 && tagsOf(body)["og:url"] === `${WEB.origin}/m/${PUBLIC}`, `/m/{book}/${page} is page 1 (${status}, ${tagsOf(body)["og:url"]})`);
+    }
+    for (const [path, wants, what] of [
+      [`/m/${PUBLIC}/6?part=${partOf(PUBLIC)}`, `/m/${PUBLIC}?part=${partOf(PUBLIC)}`, "a page that the part does not have is its page 1"],
+      [`/m/${PUBLIC}/abc?part=${partOf(PUBLIC)}`, `/m/${PUBLIC}?part=${partOf(PUBLIC)}`, "what is no page number is page 1 of the part"],
+      [`/m/${REDRAWN}/3?part=${NEWER}`, `/m/${REDRAWN}/3`, "a part whose first page is not drawn is as none"],
+      [`/m/${REDRAWN}/3?part=${editionOf(REDRAWN)}`, `/m/${REDRAWN}/3?part=${editionOf(REDRAWN)}`, "the part in the feed can be named too, also while a newer one is being drawn"],
+    ]) {
+      const got = tagsOf((await ask(path)).body)["og:url"];
+      check(got === WEB.origin + wants, `${what} (${got?.replace(WEB.origin, "")})`);
     }
     const anew = tagsOf((await ask(`/m/${REDRAWN}/3`)).body)["og:image"];
     check(anew === `${API.origin}/cards/m/${REDRAWN}/3.png`, `page 3 of the edition in the feed is there while a newer one is being drawn, which has none (${anew})`);
@@ -438,7 +487,7 @@ const parts = {
       return secret.every((h) => got.headers.filter((x) => x === h).length === 1) && cache.length === 1 && cache[0].includes("no-store");
     };
     const said = (got) => got.headers.filter((h) => /^(referrer|x-robots|cache-control)/.test(h)).join("; ") || "none of the three";
-    for (const [path, method, status] of [[`/s/${LINK}`, "GET", 200], [`/s/${LINK}`, "HEAD", 200], [`/s/${LINK}/`, "GET", 200], [`/s/${OFF_LINK}`, "GET", 404], [`/s/${OFF_LINK}/`, "GET", 404], ["/s/short", "GET", 404], ["/s", "GET", 404], ["/s/", "GET", 404], [`/%73/${LINK}`, "GET", 404], [`/%73/${LINK}/`, "GET", 404], [`/s/${LINK}`, "POST", 0]]) {
+    for (const [path, method, status] of [[`/s/${LINK}`, "GET", 200], [`/s/${LINK}`, "HEAD", 200], [`/s/${LINK}/`, "GET", 200], [`/s/${LINK}?part=${partOf(PRIVATE)}`, "GET", 200], [`/s/${LINK}/?part=${partOf(PRIVATE)}`, "GET", 200], [`/s/${OFF_LINK}/?part=${partOf(PRIVATE)}`, "GET", 404], [`/s/${OFF_LINK}`, "GET", 404], [`/s/${OFF_LINK}/`, "GET", 404], ["/s/short", "GET", 404], ["/s", "GET", 404], ["/s/", "GET", 404], [`/%73/${LINK}`, "GET", 404], [`/%73/${LINK}/`, "GET", 404], [`/s/${LINK}`, "POST", 0]]) {
       const got = await ask(path, {}, method);
       const elsewhere = got.headers.filter((h) => /^(location|refresh|link):/.test(h) && h.includes(LINK.toLowerCase()));
       check(three(got) && !elsewhere.length && (!status || got.status === status), `${method} ${path.replace(LINK, "<link>").replace(OFF_LINK, "<an ended link>")}: ${got.status}, ${said(got)}${elsewhere.length ? ", and it names the link" : ""}`);
@@ -449,7 +498,7 @@ const parts = {
       info(`GET ${path.replace(LINK, "<link>")}: ${got.status}, ${said(got)}; it tells whoever sent it the address to go to`);
     }
     // as on the live server, which listens on 127.0.0.1 behind an https proxy
-    for (const [host, path, to] of [[WEB.host, "/feed/", "/feed"], ["site.example.test", "/feed/", "/feed"], ["site.example.test", `/m/${PUBLIC}/3/?a=%2F&b=1`, `/m/${PUBLIC}/3?a=%2F&b=1`], ["site.example.test", "/nope/a%2Fb/", "/nope/a%2Fb"]]) {
+    for (const [host, path, to] of [[WEB.host, "/feed/", "/feed"], ["site.example.test", "/feed/", "/feed"], ["site.example.test", `/m/${PUBLIC}/3/?a=%2F&b=1`, `/m/${PUBLIC}/3?a=%2F&b=1`], ["site.example.test", `/m/${PUBLIC}/3/?part=${partOf(PUBLIC)}`, `/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`], ["site.example.test", "/nope/a%2Fb/", "/nope/a%2Fb"]]) {
       const got = await ask(path, { Host: host, "X-Forwarded-Proto": "https", "X-Forwarded-Host": host });
       check(got.status === 308 && got.headers.includes(`location: ${to.toLowerCase()}`), `${path} at ${host} goes to ${to} (${got.status}, ${got.headers.find((h) => h.startsWith("location:"))})`);
     }
@@ -469,6 +518,9 @@ const parts = {
         ["a secret link", `/s/${LINK}`, 1, books[PRIVATE].title, true, false],
         ["a private manga by its normal link", `/m/${PRIVATE}`, 1, books[PRIVATE].title, maker, true],
         ["page 3 of a private manga by its normal link", `/m/${PRIVATE}/3`, 3, books[PRIVATE].title, maker, true],
+        ["page 3 of a part of a public manga", `/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`, 3, TITLE, true, true],
+        ["a secret link to a part", `/s/${LINK}?part=${partOf(PRIVATE)}`, 1, books[PRIVATE].title, true, false],
+        ["page 3 of a part of a private manga by its normal link", `/m/${PRIVATE}/3?part=${partOf(PRIVATE)}`, 3, books[PRIVATE].title, maker, true],
       ]) {
         const { ctx, tab, seen } = await open({ cookie });
         heard = [];
@@ -485,7 +537,8 @@ const parts = {
         if (reads) {
           const told = strip.join(" ").replace(/\s+/g, " ");
           const right = maker ? !strip.length : told.includes(`@writer shared ${title} with you`);
-          check(right && share === (shares && has ? 1 : 0), `${who} opens ${what}: page ${page}, ${told ? `"${told}"` : "no strip"}, ${share ? "a" : "no"} Share button`);
+          const count = await tab.evaluate(() => /Page \d+ of (\d+)/.exec(document.querySelector("header").textContent)[1]);
+          check(right && Number(count) === (path.includes("?part=") ? PART_PAGES : pages.length) && share === (shares && has ? 1 : 0), `${who} opens ${what}: page ${page} of ${count}, ${told ? `"${told}"` : "no strip"}, ${share ? "a" : "no"} Share button`);
         } else {
           const all = `${await tab.content()} ${await tab.title()} ${seen.console.join(" ")}`;
           check(!all.includes(title) && !strip.length && !share && !heard.some((q) => q.url.includes(editionOf(PRIVATE))), `${who} opens ${what}: "This manga is not here.", and nothing of it is told`);
@@ -505,8 +558,10 @@ const parts = {
         const kept = await tab.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.referrer, document.cookie]));
         if (kept.includes(LINK)) leaks.push(`${where}: kept ${kept}`);
       };
+      const query = cookie ? `?part=${partOf(PRIVATE)}` : ""; // a guest reads the manga, the two others a part of it
+      const last = cookie ? PART_PAGES : pages.length;
       const start = async () => {
-        await tab.goto(`${WEB.origin}/s/${LINK}`);
+        await tab.goto(`${WEB.origin}/s/${LINK}${query}`);
         await drawn(tab, 1);
       };
       const ways = () => tab.locator('a[href^="/"]:visible');
@@ -532,7 +587,7 @@ const parts = {
         await drawn(tab, n);
       }
       await look("reading");
-      check(new URL(tab.url()).pathname === `/s/${LINK}` && (await tab.evaluate(() => history.length)) === 2, `${who}: the address stays while pages turn, and makes no entry of the history`);
+      check(tab.url() === `${WEB.origin}/s/${LINK}${query}` && (await tab.evaluate(() => history.length)) === 2, `${who}: the address stays while pages turn, and makes no entry of the history`);
       if (!cookie) {
         await tab.getByRole("button", { name: "More about this manga" }).click();
         await tab.getByRole("menuitem").click();
@@ -549,7 +604,7 @@ const parts = {
       await leaveByEach("the end", async () => {
         await start();
         await tab.keyboard.press("End");
-        await tab.waitForFunction((n) => document.querySelector("header")?.textContent.includes(`Page ${n} of`), pages.length);
+        await tab.waitForFunction((n) => document.querySelector("header")?.textContent.includes(`Page ${n} of`), last);
         await next(tab);
         await tab.getByText("FIN", { exact: true }).first().waitFor();
       });
@@ -573,7 +628,7 @@ const parts = {
           await tab.getByText("This page is not here.").waitFor();
         });
       }
-      await tab.goto(`${WEB.origin}/s/${LINK}/`);
+      await tab.goto(`${WEB.origin}/s/${LINK}/${query}`);
       await drawn(tab, 1);
       await next(tab);
       await drawn(tab, 2);
@@ -624,18 +679,40 @@ const parts = {
     await tab.goto(`${WEB.origin}/s/${LINK}`);
     await drawn(tab, 1);
     await quiet(tab);
-    linkFails = 1;
+    linkTakes = 3000;
+    const from = Date.now();
     await next(tab);
     await drawn(tab, 2);
-    check(linkFails === 0, "one lost answer about the link: the page is shown all the same");
+    const waited = Date.now() - from;
+    check(waited < 1500, `the answer whether the link is on takes 3 s: the next page is there after ${waited} ms`);
+    linkTakes = 0;
     linkFails = 2;
     await next(tab);
+    await drawn(tab, 3);
+    await tab.waitForTimeout(1500);
+    check(linkFails === 0 && (await tab.getByText(/try again/i).count()) === 0 && (await tab.evaluate(() => /Page 3 of/.test(document.querySelector("header").textContent))), "that answer is lost twice: the page is there all the same, and stays");
+    lost = 6;
+    for (let n = 4; n <= 6; n++) await next(tab);
     const says = tab.getByText(/503|try again/i).first();
     await says.waitFor();
     const text = (await says.textContent()).trim();
+    lost = null;
     await tab.reload();
-    await drawn(tab, 3);
-    check(linkFails === 0, `two lost answers: "${text}", and the reload opens the page that was wanted`);
+    await drawn(tab, 6);
+    check(true, `a page that is lost: "${text}", and the reload opens the page that was wanted`);
+    for (const [path, name] of [[`/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`, "a public manga"], [`/s/${LINK}?part=${partOf(PRIVATE)}`, "a secret link"]]) {
+      const { ctx, tab } = await open({ width: 390 });
+      lost = "all";
+      await tab.goto(WEB.origin + path);
+      await tab.getByText(/try again in a minute/i).waitFor();
+      const ways = await tab.evaluate(() => [...document.querySelectorAll("a, button")].filter((x) => x.getClientRects().length && /Reload|Go to the feed/.test(x.textContent)).map((x) => [x.textContent.trim(), Math.round(x.getBoundingClientRect().height)]));
+      lost = null;
+      const reload = tab.getByRole("button", { name: "Reload" });
+      if (await reload.count()) await reload.click();
+      const opened = await drawn(tab, path.startsWith("/m") ? 3 : 1).then(() => true, () => false);
+      check(ways.map(([w]) => w).join() === "Reload,Go to the feed" && ways.every(([, high]) => high >= 44) && opened && tab.url() === WEB.origin + path, `nothing answers, ${name}: ${ways.map(([w, high]) => `${w} (${high} px)`).join(" and ")}${opened ? ", and Reload opens it when it is there again" : ""}`);
+      await ctx.close();
+    }
     await tab.goto("about:blank");
     await tab.goto(`${WEB.origin}/s/${LINK}`);
     await drawn(tab, 1);
@@ -655,12 +732,12 @@ const parts = {
         await quiet(tab);
         const after = await tab.evaluate(() => {
           const note = document.querySelector("[role=note]");
-          return { moved: window.__moved, strip: note?.innerText.replace(/\s+/g, " ") ?? null, height: Math.round(note?.getBoundingClientRect().height ?? 0), top: Math.round(document.querySelector("header").getBoundingClientRect().top), wide: document.documentElement.scrollWidth };
+          return { moved: window.__moved, strip: note?.innerText.replace(/\s+/g, " ") ?? null, height: Math.round(note?.getBoundingClientRect().height ?? 0), feed: Math.round(note?.querySelector("a").getBoundingClientRect().height ?? 44), top: Math.round(document.querySelector("header").getBoundingClientRect().top), wide: document.documentElement.scrollWidth };
         });
         const maker = cookie === MAKER;
         const guest = !cookie;
         const sum = after.moved.reduce((n, m) => n + m.by, 0);
-        check(sum < 0.001 && early.strip === guest && early.seen === guest && (after.strip === null) === maker && after.top === after.height && after.wide <= width, `${who} at ${width}: moved ${sum.toFixed(4)}; ${guest ? "told at once" : "nothing shown before it is known"}; ${after.strip ? `"${after.strip.slice(0, 60)}" (${after.height} px)` : "no strip"}${sum ? ` (${after.moved.map((m) => m.what).join(" | ")})` : ""}`);
+        check(sum < 0.001 && early.strip === guest && early.seen === guest && (after.strip === null) === maker && after.top === after.height && after.feed >= 44 && after.wide <= width, `${who} at ${width}: moved ${sum.toFixed(4)}; ${guest ? "told at once" : "nothing shown before it is known"}; ${after.strip ? `"${after.strip.slice(0, 60)}" (${after.height} px), its link ${after.feed} px high` : "no strip"}${sum ? ` (${after.moved.map((m) => m.what).join(" | ")})` : ""}`);
         await ctx.close();
       }
     }
@@ -720,6 +797,26 @@ const parts = {
     await drawn(tab, 4);
     back = await toFeedAndBack();
     check(back === `/m/${PUBLIC}/4?debug=1, Page 4 of ${pages.length}`, `opened at page 3 and read to page 4, Back opens page 4 (${back})`);
+    // the same with a part, which has fewer pages than the manga in the feed
+    const Q = `?part=${partOf(PUBLIC)}`;
+    const count = () => tab.evaluate(() => /Page \d+ of \d+/.exec(document.querySelector("header").textContent)?.[0]);
+    heard = [];
+    await tab.goto(`${WEB.origin}/m/${PUBLIC}${Q}`);
+    await drawn(tab, 1);
+    await next(tab);
+    await drawn(tab, 2);
+    const read = [at(), await count()];
+    const ofTheOther = () => heard.filter((r) => r.fromBrowser && r.url.startsWith(`/editions/${editionOf(PUBLIC)}`)).length;
+    let others = ofTheOther();
+    back = await toFeedAndBack(); // the feed shows that one
+    heard = [];
+    await tab.reload();
+    await drawn(tab, 2);
+    others += ofTheOther();
+    check(read.join() === `/m/${PUBLIC}/2${Q},Page 2 of ${PART_PAGES}` && back === read.join(", ") && [at(), await count()].join() === read.join() && !others, `the address keeps the part while the pages turn, on Back and on a reload (${read.join(", ").replace(partOf(PUBLIC), "{part}")}), and no page of another part was asked for`);
+    await tab.goto(`${WEB.origin}/m/${PUBLIC}?part=${partOf(PRIVATE)}`);
+    await drawn(tab, 1);
+    check((await count()) === `Page 1 of ${pages.length}`, `a part of another manga is as none: ${await count()}`);
     heard = [];
     await tab.goto(`${WEB.origin}/m/${REDRAWN}/3`);
     await quiet(tab);
@@ -819,28 +916,28 @@ const parts = {
       tab.evaluate(() => {
         const box = document.querySelector("[data-account-modal]");
         const img = box.querySelector("img");
-        return { link: box.querySelector("input[readonly]")?.value, picture: img && new URL(img.src).pathname, here: !!img?.naturalWidth && getComputedStyle(img).opacity === "1", height: Math.round(box.getBoundingClientRect().height), places: [...box.querySelectorAll("a")].map((a) => [a.textContent, a.href, a.target, a.rel]) };
+        return { link: box.querySelector("input[readonly]")?.value, picture: img && new URL(img.src).pathname + new URL(img.src).search, here: !!img?.naturalWidth && getComputedStyle(img).opacity === "1", height: Math.round(box.getBoundingClientRect().height), places: [...box.querySelectorAll("a")].map((a) => [a.textContent, a.href, a.target, a.rel]) };
       });
     const early = await face();
     await moved(tab);
     await tab.waitForTimeout(1700);
     const late = await face();
-    check(!early.here && late.here && early.height === late.height && !(await moved(tab)).length && late.picture === `/cards/m/${PUBLIC}/3.png`, `a picture that takes a while: its place is held (${early.height} and ${late.height} px), and it is the one of the page on the screen`);
-    const [url, title] = [`${WEB.origin}/m/${PUBLIC}/3`, `${TITLE}, page 3`].map(encodeURIComponent);
+    check(!early.here && late.here && early.height === late.height && !(await moved(tab)).length && late.picture === `/cards/m/${PUBLIC}/3.png?part=${editionOf(PUBLIC)}`, `a picture that takes a while: its place is held (${early.height} and ${late.height} px), and it is the one of the page on the screen`);
+    const [url, title] = [`${WEB.origin}/m/${PUBLIC}/3?part=${editionOf(PUBLIC)}`, `${TITLE}, page 3`].map(encodeURIComponent);
     const wanted = [["WhatsApp", `https://wa.me/?text=${title}%0A${url}`], ["X", `https://x.com/intent/post?text=${title}&url=${url}`], ["Telegram", `https://t.me/share/url?url=${url}&text=${title}`], ["Email", `mailto:?subject=${title}&body=${url}`]];
     const wrong = wanted.filter(([name, href], i) => JSON.stringify(late.places[i]) !== JSON.stringify([name, href, name === "Email" ? "" : "_blank", "noopener noreferrer"]));
-    check(late.link === decodeURIComponent(url) && late.places.length === 4 && !wrong.length, `the link is ${late.link.replace(PUBLIC, "{book}")}, and the four places have it whole: three in a window of their own that is not told where from, and Email in none, for a mail program leaves that one empty${wrong.length ? ` (not ${JSON.stringify(late.places)})` : ""}`);
+    check(late.link === decodeURIComponent(url) && late.places.length === 4 && !wrong.length, `the link is ${late.link.replace(PUBLIC, "{book}").replace(editionOf(PUBLIC), "{part}")}, and the four places have it whole: three in a window of their own that is not told where from, and Email in none, for a mail program leaves that one empty${wrong.length ? ` (not ${JSON.stringify(late.places)})` : ""}`);
     cards = { takes: 0, status: 200 };
     await tab.getByRole("radio", { name: "Whole manga" }).check();
     await tab.waitForTimeout(400);
     const whole = await face();
-    check(whole.link === `${WEB.origin}/m/${PUBLIC}` && whole.picture === `/cards/m/${PUBLIC}.png` && whole.height === late.height && !(await moved(tab)).length, `Whole manga: ${whole.link.replace(PUBLIC, "{book}")} and its picture, and nothing moves`);
+    check(whole.link === `${WEB.origin}/m/${PUBLIC}?part=${editionOf(PUBLIC)}` && whole.picture === `/cards/m/${PUBLIC}.png?part=${editionOf(PUBLIC)}` && whole.height === late.height && !(await moved(tab)).length, `Whole manga: ${whole.link.replace(PUBLIC, "{book}").replace(editionOf(PUBLIC), "{part}")} and its picture, and nothing moves`);
     await tab.getByRole("radio", { name: "This page (page 3)" }).check();
     await inMenu(tab, "[data-share=copy]").click();
     await tab.getByText("SNAP!").waitFor();
     const copied = await tab.evaluate(async () => [await navigator.clipboard.readText(), [...document.querySelectorAll("[data-account-modal] [role=status]")].map((e) => e.textContent).join(""), [...document.querySelectorAll("[data-account-modal] span")].filter((e) => !e.childElementCount && e.textContent === "SNAP!").every((e) => e.closest("[aria-hidden=true]"))]);
     const still = await moved(tab);
-    check(copied[0] === decodeURIComponent(url) && copied[1] === "Link copied." && copied[2] && !still.length, `copied: the clipboard has ${copied[0].replace(PUBLIC, "{book}")}, a screen reader hears "${copied[1]}" and not SNAP!, and nothing moves${still.length ? `, but ${still[0]}` : ""}`);
+    check(copied[0] === decodeURIComponent(url) && copied[1] === "Link copied." && copied[2] && !still.length, `copied: the clipboard has ${copied[0].replace(PUBLIC, "{book}").replace(editionOf(PUBLIC), "{part}")}, a screen reader hears "${copied[1]}" and not SNAP!, and nothing moves${still.length ? `, but ${still[0]}` : ""}`);
     const heardAgain = await tab.evaluate(async () => {
       const said = [];
       const region = [...document.querySelectorAll("[data-account-modal] [role=status]")].find((e) => e.textContent === "Link copied.");
@@ -868,15 +965,41 @@ const parts = {
       await tab.waitForTimeout(400);
       const place = await tab.evaluate(() => {
         const figure = document.querySelector("[data-account-modal] figure");
-        return { broken: figure.querySelectorAll("img").length, page: [...figure.querySelectorAll("div")].some((d) => d.shadowRoot?.querySelector("svg")), height: Math.round(figure.getBoundingClientRect().height), link: !!document.querySelector("[data-account-modal] input[readonly]").value };
+        return { broken: figure.querySelectorAll("img").length, says: figure.querySelector("div p")?.textContent, page: [...figure.querySelectorAll("div")].some((d) => d.shadowRoot?.querySelector("svg")), height: Math.round(figure.getBoundingClientRect().height), link: !!document.querySelector("[data-account-modal] input[readonly]").value };
       });
       const shifts = await moved(tab);
-      check(!place.broken && place.page && place.link && !shifts.length, `the picture answers ${status}: the page itself stands in its place, and the link is there${place.broken || shifts.length ? ` (${place.broken} broken, ${shifts})` : ""}`);
+      await tab.screenshot({ path: join(OUT, `no-picture-${status}.png`) });
+      check(!place.broken && !place.page && place.says === "The chat may show no picture now." && place.link && !shifts.length, `the picture answers ${status}: "${place.says ?? "nothing"}" in its place, ${place.page ? "a page" : "no page"} that the chat would not show, and the link is there${place.broken || shifts.length ? ` (${place.broken} broken, ${shifts})` : ""}`);
     }
     cards = { takes: 0, status: 200 };
     const others = seen.requests.filter((q) => !q.wire && /^https?:/.test(q.about.url) && ![WEB.origin, API.origin].includes(new URL(q.about.url).origin));
     check(!others.length, `nobody but the site was asked for anything${others.length ? `, but ${others[0].about.url}` : ""}`);
     await ctx.close();
+
+    // ---- the part that is on the screen
+    for (const [name, path, wants] of [
+      ["the reader, another part than the one in the feed", `/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`, `/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`],
+      ["the reader, a part that does not count", `/m/${PUBLIC}/3?part=${partOf(PRIVATE)}`, `/m/${PUBLIC}/3?part=${editionOf(PUBLIC)}`],
+      ["the reader at its old address", `/books/${PUBLIC}/read?edition=${partOf(PUBLIC)}&page=2`, `/m/${PUBLIC}/2?part=${partOf(PUBLIC)}`],
+      ["the feed", `/feed?book=${PUBLIC}`, `/m/${PUBLIC}?part=${editionOf(PUBLIC)}`],
+      ["the book page", `/books/${PUBLIC}`, `/m/${PUBLIC}?part=${editionOf(PUBLIC)}`],
+    ]) {
+      const { ctx, tab } = await open();
+      await tab.goto(WEB.origin + path);
+      await shareButton(tab).waitFor();
+      await quiet(tab);
+      await openMenu(tab);
+      await tab.waitForTimeout(400);
+      const got = await tab.evaluate(() => {
+        const box = document.querySelector("[data-account-modal]");
+        const img = box.querySelector("img");
+        return { link: box.querySelector("input[readonly]").value.replace(location.origin, ""), picture: img && img.src, places: [...box.querySelectorAll("a[href]")].map((a) => decodeURIComponent(a.href)) };
+      });
+      // what a chat makes of the link: the picture that its page names
+      const tags = tagsOf((await ask(got.link)).body);
+      check(got.link === wants && got.places.length === 4 && got.places.every((to) => to.includes(WEB.origin + wants)) && got.picture === tags["og:image"] && tags["og:url"] === WEB.origin + wants, `${name}: the link and the four places name the part (${got.link.replace(PUBLIC, "{book}").replace(partOf(PUBLIC), "{the other part}").replace(editionOf(PUBLIC), "{the part in the feed}")}), and the picture in the menu is the one that a chat gets`);
+      await ctx.close();
+    }
 
     // ---- a menu over the feed: keys, wheel and finger are the menu's
     for (const width of [1440, 390]) {
@@ -960,12 +1083,14 @@ const parts = {
       await moved(tab);
       await openMenu(tab, "[data-share=make]");
       const none = [asked(), await link(), (await moved(tab)).length];
+      const words = (await menu(tab).innerText()).replace(/\s+/g, " ");
+      check(words.includes("Only you, the site owner and people with this link can read it.") && words.includes("There is no link yet, so only you and the site owner can open it."), "it says who can read it, with the site owner, with a link and without one");
       check(none.join() === "0,,0" && (await inMenu(tab, "[type=radio]").count()) === 0, `at ${width}, a private manga: opening the menu makes no link, and there is no "This page"`);
       await inMenu(tab, "[data-share=make]").dblclick();
       await inMenu(tab, "[data-share=copy]").waitFor();
       const first = await link();
       const focus = () => tab.evaluate(() => document.activeElement.getAttribute("data-share"));
-      check(asked() === 1 && first.startsWith(`${WEB.origin}/s/mAde_`) && (await focus()) === "copy" && !(await moved(tab)).length, "a press makes one, a second press in the same moment none; the focus is on Copy link, and nothing moves");
+      check(asked() === 1 && first === `${WEB.origin}/s/${made}?part=${editionOf(OWN)}` && (await focus()) === "copy" && !(await moved(tab)).length, "a press makes one, a second press in the same moment none; the focus is on Copy link, and nothing moves");
       await kept("made");
       const out = await tab.evaluate(() => { const box = document.querySelector("[data-account-modal]"); return { preview: box.querySelector("figcaption").innerText.split("\n")[0], places: [...box.querySelectorAll("a[href]")].filter((a) => !a.closest("[inert]")).map((a) => a.href), all: decodeURIComponent(box.innerHTML) }; });
       const titles = out.places.map((to) => { const q = new URL(to).searchParams; return q.get("subject") ?? q.get("text").split("\n")[0]; });
@@ -985,7 +1110,7 @@ const parts = {
         throw e;
       });
       const second = await link();
-      check(second === `${WEB.origin}/s/${made}` && second !== first, "the answer to Make is lost: the menu asks what is true, and shows the link that is on");
+      check(second === `${WEB.origin}/s/${made}?part=${editionOf(OWN)}` && second !== first, "the answer to Make is lost: the menu asks what is true, and shows the link that is on");
       await tab.keyboard.press("Escape");
       await menu(tab).waitFor({ state: "detached" });
       const beside = await tab.getByText("people with the link can read it").filter({ visible: true }).first().textContent();
@@ -1005,7 +1130,7 @@ const parts = {
       press = "public";
       await inMenu(tab, "[data-share=make]").click();
       await tab.getByText("Public: it also shows in the feed.").waitFor();
-      check((await link()) === `${WEB.origin}/m/${OWN}`, "it was made public in another tab: its normal link");
+      check((await link()) === `${WEB.origin}/m/${OWN}?part=${editionOf(OWN)}`, "it was made public in another tab: its normal link");
       await tab.keyboard.press("Escape");
       books[OWN].visibility = "private";
       await tab.reload();
@@ -1040,7 +1165,7 @@ const parts = {
     /** What the menu offers now. */
     const offers = async (tab) => {
       const [words, link] = await tab.evaluate(() => { const box = document.querySelector("[data-account-modal]"); return [box?.innerText.replace(/\s+/g, " ") ?? "", box?.querySelector("input[readonly]:not([inert] *)")?.value ?? ""]; });
-      return [words.includes(PUBLIC_WORDS) && "Public", link.replace(WEB.origin, "").replace(OWN, "{book}").replace(/mAde_\w+/, "{link}"), /Make a secret link/.test(words) && "Make"].filter(Boolean).join(" ") || "nothing";
+      return [words.includes(PUBLIC_WORDS) && "Public", link.replace(WEB.origin, "").replace(`?part=${editionOf(OWN)}`, "?part").replace(OWN, "{book}").replace(/mAde_\w+/, "{link}"), /Make a secret link/.test(words) && "Make"].filter(Boolean).join(" ") || "nothing";
     };
     const theSwitch = (tab) => tab.locator("[data-keep-private] input:visible");
     /** The page of the manga, or its volume on the shelf. */
@@ -1058,13 +1183,37 @@ const parts = {
       return { ctx, tab };
     };
     press = "done";
+    // ---- beside Keep private, while nobody knows whether a link is on
+    for (const [how, width] of [["late", 1440], ["late", 390], ["never", 1440], ["never", 390]]) {
+      made = "mAde_9".padEnd(43, "x");
+      books[OWN].visibility = "private";
+      let come;
+      bookTakes = how === "late" ? new Promise((done) => (come = done)) : 0;
+      bookFails = how === "never";
+      const { ctx, tab } = await open({ width, cookie: MAKER });
+      await tab.goto(`${WEB.origin}/shelf`);
+      await tab.locator(`[data-stop="${OWN}"]`).click();
+      await tab.locator("[data-actions]").waitFor();
+      await tab.waitForTimeout(700);
+      const line = async () => (await tab.locator("[data-keep-private] [class*=KeepPrivate_line]:visible").first().textContent()).trim();
+      const early = await line();
+      await moved(tab);
+      come?.();
+      await tab.waitForTimeout(500);
+      const late = await line();
+      const jumps = await moved(tab);
+      check(early === "Private. It does not show in the feed." && late === (how === "late" ? "Private, only you, the site owner and people with the link can read it" : early) && !jumps.length, `a volume of the shelf at ${width}, with a link that is on, and the answer comes ${how}: "${early}"${late === early ? ", and it stays so" : `, then "${late}"`}${jumps.length ? `, but it moves: ${jumps[0]}` : ""}`);
+      bookTakes = 0;
+      bookFails = false;
+      await ctx.close();
+    }
     made = null;
     for (const [where, from, to, slow, ends, wants] of [
       ["book page", "public", "private", ["visibility"], "done", ["nothing", "Make"]],
       ["shelf", "public", "private", ["visibility", "list"], "done", ["nothing", "Make"]],
       ["shelf", "public", "private", ["list"], "done", ["Make", "Make"]],
-      ["book page", "public", "private", ["visibility"], "refused", ["nothing", "Public /m/{book}"]],
-      ["book page", "private", "public", ["visibility"], "done", ["nothing", "Public /m/{book}"]],
+      ["book page", "public", "private", ["visibility"], "refused", ["nothing", "Public /m/{book}?part"]],
+      ["book page", "private", "public", ["visibility"], "done", ["nothing", "Public /m/{book}?part"]],
     ]) {
       const { ctx, tab } = await openAt(where, from);
       let letGo;
@@ -1140,7 +1289,7 @@ const parts = {
       await tab.evaluate(() => window.dispatchEvent(new Event("focus")));
       await inMenu(tab, "[data-share=make]").waitFor();
       const [after, focus] = [await offers(tab), await tab.evaluate(() => document.activeElement.getAttribute("data-share") ?? document.activeElement.getAttribute("role"))];
-      check(before === "/s/{link}" && after === "Make" && ["make", "dialog"].includes(focus), `the link is turned off in another window; back in this one the menu offers ${after}, and the focus is on ${focus}`);
+      check(before === "/s/{link}?part" && after === "Make" && ["make", "dialog"].includes(focus), `the link is turned off in another window; back in this one the menu offers ${after}, and the focus is on ${focus}`);
       await ctx.close();
     }
     for (const [where, path] of [["the book page", `/books/${OWN}`], ["the reader", `/m/${OWN}`], ["a volume of the shelf", "/shelf"]]) {
@@ -1165,9 +1314,9 @@ const parts = {
       const { ctx, tab } = await open({ cookie: MAKER });
       await tab.goto(`${WEB.origin}/feed`);
       await openMenu(tab);
-      const places = (await inMenu(tab, "a[href]").evaluateAll((all) => all.map((a) => decodeURIComponent(a.href)))).map((to) => to.replace(PUBLIC, "{book}").replace(WEB.origin, ""));
+      const places = (await inMenu(tab, "a[href]").evaluateAll((all) => all.map((a) => decodeURIComponent(a.href)))).map((to) => to.replace(`?part=${editionOf(PUBLIC)}`, "?part").replace(PUBLIC, "{book}").replace(WEB.origin, ""));
       const says = await tab.locator("[data-account-modal] figcaption").innerText();
-      check(places.join(" ") === "https://wa.me/?text=/m/{book} https://x.com/intent/post?url=/m/{book} https://t.me/share/url?url=/m/{book} mailto:?body=/m/{book}" && !says.includes(TITLE), "one's own card in the feed, and the server does not say which title others read: the link alone goes out, and the preview has no title");
+      check(places.join(" ") === "https://wa.me/?text=/m/{book}?part https://x.com/intent/post?url=/m/{book}?part https://t.me/share/url?url=/m/{book}?part mailto:?body=/m/{book}?part" && !says.includes(TITLE), "one's own card in the feed, and the server does not say which title others read: the link alone goes out, and the preview has no title");
       await ctx.close();
     }
 
