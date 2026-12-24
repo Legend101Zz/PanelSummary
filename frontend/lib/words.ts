@@ -1103,18 +1103,15 @@ export const GUEST_FREE_PAGES = 10;
 
 /**
  * The title and the sentence of the sign-in dialog and of Settings, Account for a guest. `making` is what the server said (makingKnown), null while
- * nobody has: only a server that says "open" promises free pages and making. `f`: Save and Share are named only when they are on. `reason`: what the
- * person pressed; "save" is named then, whatever the flags say.
+ * nobody has: only a server that says "open" promises free pages and making. `f`: Save is named only when it is on. `reason`: what the person
+ * pressed; "save" is named then, whatever the flags say. Share is not named: a guest shares a public manga too.
  */
-export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed" | "share">, reason?: "save"): { title: string; body: string; free: string | null } {
+export function signInWords(making: "owner" | "open" | null, f: Pick<Features, "feed">, reason?: "save"): { title: string; body: string; free: string | null } {
   if (making !== "open") return { title: reason ? SIGN_IN.saveTitle : SIGN_IN.title, body: reason ? SIGN_IN.saveBody : SIGN_IN.body, free: null };
   const saves = f.feed || !!reason;
-  const keep = saves ? "save manga to your shelf" : "keep your own shelf";
-  const share = saves ? "share them" : "share your manga";
-  const make = saves || f.share ? "make your own" : "make your own manga";
   return {
     title: reason ? SIGN_IN.saveTitle : "Sign in to make your own manga",
-    body: `Sign in to ${f.share ? `${keep}, ${share}` : keep} and ${make}.`,
+    body: `Sign in to ${saves ? "save manga to your shelf and make your own" : "keep your own shelf and make your own manga"}.`,
     free: `You get ${plural(GUEST_FREE_PAGES, "free manga page")}.`,
   };
 }
@@ -1331,8 +1328,9 @@ export const KEEP_PRIVATE = {
   on: "Private, only you and the site owner can see it",
   /** `on`, when the person looking is the site owner. On a phone it takes two lines, as `off` does: the place of the longer line is held, so a shorter one would leave a gap. */
   onSiteOwner: "Private, only you see it. It does not show in the feed.",
-  /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch. */
-  onMembersBook: "Private, only the person who made it and you can see it. Only they can make it public again.",
+  /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch.
+   * Nor does it tell them whether there is a secret link, so the line has to be true with and without one. */
+  onMembersBook: "Private, only the person who made it, you and whoever they give a secret link can see it. Only its maker can make it public again.",
   /** `on` and `onSiteOwner`, with a secret link that is on. */
   onLink: "Private, only you, the site owner and people with the link can read it",
   onSiteOwnerLink: "Private, only you and people with the link can read it.",

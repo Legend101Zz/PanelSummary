@@ -65,7 +65,7 @@ const W = {
   public: "Public, anyone can read it. Public manga show in the feed with your handle.",
   publicMembers: "Public, anyone can find it on this site and read it",
   privateOwner: "Private, only you see it. It does not show in the feed.",
-  privateMembers: "Private, only the person who made it and you can see it. Only they can make it public again.",
+  privateMembers: "Private, only the person who made it, you and whoever they give a secret link can see it. Only its maker can make it public again.",
   notYou: "You are signed out, or signed in with another account. Sign in again and look at your shelf.",
   removeFailed: "Removing did not work. Try again.",
   notHere: "This manga is not here.",
@@ -690,7 +690,7 @@ const cases = {
         await page.waitForTimeout(500);
         const words = (await text(dlg)) ?? "";
         check(new URL(page.url()).pathname === "/upload" && W.signInOpen.every((x) => words.includes(x)), t(`the dialog says ${JSON.stringify(W.signInOpen)} (${JSON.stringify(words)})`));
-        check(!/\bshare\b/i.test(words), t("the dialog does not name Share: there is none yet"));
+        check(!/\bshare\b/i.test(words), t("the dialog does not name Share: that needs no account"));
         const href = (await dlg.locator('a[href*="/auth/google/start"]').getAttribute("href")) ?? "";
         check(new URL(href).searchParams.get("next") === "/upload", t(`Google comes back to /upload (${href.replace(API, "")})`));
         await look(page, t("guest-sign-in"), `making-guest-sign-in-${w}-${theme}`, "[role=dialog]");
