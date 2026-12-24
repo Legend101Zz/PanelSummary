@@ -63,7 +63,8 @@ class Limits:
 
 
 # A child of the cards is replaced early: the library that draws them ends the process when it finds no memory, so there is no
-# second try, and the page would be blamed for what the ones before it have used. A page takes up to 200 MB.
+# second try, and the page would be blamed for what the ones before it have used. A real page takes a new child to 257 MB at most
+# (measured with the 18 of the sample).
 CARDS = Limits(name="card", memory_mb=600, retire_above_mb=150, answer_mb=8, waiting=10)
 
 
@@ -88,6 +89,10 @@ class _OutOfMemory(PdfTooHeavy):
 class PdfProcessDied(PdfTooHeavy):
     """The process ended by itself or by another's hand (the kernel, when the memory of the server is short), and by no
     limit of ours: perhaps for this PDF, perhaps not."""
+
+
+class PdfProcessKilled(PdfProcessDied):
+    """By another's hand for sure: a process that crashes does not end like this."""
 
 
 class PdfBusy(Exception):
@@ -418,7 +423,9 @@ class _Line:
         logger.warning("the %s process was ended after %.1f s: %s", self.limits.name, seconds, said)
         if call.ended:
             return PdfBusy(said)
-        return error(said) if why else PdfProcessDied(said)
+        if why:
+            return error(said)
+        return PdfProcessKilled(said) if status == -signal.SIGKILL and not child.killed else PdfProcessDied(said)
 
 
 _LINE = _Line()

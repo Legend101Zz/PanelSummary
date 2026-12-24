@@ -4,19 +4,20 @@ It runs in the process of the cards (``pdf_process.in_card_process``), because t
 imports nothing of the app, and ``app/cards.py`` imports it only to name ``draw``: what is heavy is loaded in the functions.
 
 Of the page only the elements are taken that a page is drawn with (``_PARTS``); everything else is left out with all that is in it.
-So nothing is left that could name a file or an address: the drawing library would open a file that an ``<image>`` names. A page is
-taken apart by an XML parser and written anew, so that no spelling of an element gets around that. The page stands in a frame that
-cuts off what is beyond it, and under our own texts.
+So is an attribute that names anything but a part of the page. So nothing is left that could name a file or an address: the drawing
+library would open a file that an ``<image>`` names. A page is taken apart by an XML parser and written anew, so that no spelling of
+an element gets around that. The page stands in a frame that cuts off what is beyond it, and under our own texts.
 
-A text with a letter that our fonts do not have is not shown at all: without that letter it would be another name, and the chat app
-writes the title beside the picture anyway. Only pictures and signs (an emoji) are left out of a text that is shown. One that is
-too long ends with "…".
+A text is set in the first of a few fonts that has all its letters, and its signs of money and of maths: ₹ is in the last one only. When
+none has them all it is not shown at all: without one of them it would be another name, and the chat app writes the title beside the
+picture anyway. Only other signs (an emoji) are left out of a text that is shown. One that is too long ends with "…".
 """
 
 from __future__ import annotations
 
 import functools
 import math
+import re
 import unicodedata
 from pathlib import Path
 from typing import Any, Iterable, NamedTuple, Optional
@@ -34,6 +35,7 @@ _PARTS = frozenset(
     "circle clipPath defs ellipse g line linearGradient path pattern polygon polyline radialGradient rect stop text tspan use".split()
 )
 _NOT_TAKEN = frozenset({"class", "filter", "style"})  # a page has none of them; the last two can ask for a filter without an element
+_ELSEWHERE = re.compile(r"url\((?!#)|\\", re.IGNORECASE)  # a page has no backslash, and with one "url(" can be written in other ways
 _RAYS = "card-rays"  # the only thing of ours that is found by a name: no part of a page may have it
 _DEEPEST = 100  # elements in each other: a page has 9, and the drawing library crashes at a few hundred
 
@@ -119,6 +121,7 @@ def _attributes(given: dict[str, str]) -> str:
         taken.setdefault("href", given[_XLINK_HREF])
     if not taken.get("href", "#").startswith("#"):
         del taken["href"]
+    taken = {name: value for name, value in taken.items() if not _ELSEWHERE.search(value)}
     if taken.get("id") == _RAYS:
         del taken["id"]
     if "font-family" in taken:  # the names that the site gives its fonts, and the names that these have themselves
@@ -155,7 +158,7 @@ def _shown(text: str, *faces: Face) -> tuple[str, Face]:
                 shown.append(" ")
             elif kind[0] != "C" and _font(face.file).has_glyph(ord(one)):
                 shown.append(one)
-            elif kind[0] in "LMN" and not _of_an_emoji(one):
+            elif (kind[0] in "LMN" or kind in ("Sc", "Sm")) and not _of_an_emoji(one):
                 break
         else:
             return " ".join("".join(shown).split()), face
@@ -265,7 +268,7 @@ def _words(title: str, author: str, handle: str, page: Optional[int], pages: int
     ]
     top = _TOP + 52 + _GAP
     people = _people(author, handle)
-    title, face = _shown(title, TITLE)
+    title, face = _shown(title, TITLE, NUMBER)
     if title:
         under_it = _GAP + len(people) * 42 + (_GAP + 64 if page else 0)
         size, lines = _title(title, face, 100 if page else 112, _MARK_TOP - _GAP - under_it - top)
@@ -295,7 +298,7 @@ def _title(title: str, face: Face, largest: int, height: float) -> tuple[int, li
 def _people(author: str, handle: str) -> list[tuple[str, Face]]:
     """Who wrote the book and who made the manga, on one line, or on one each."""
     made = f"made by @{_shown(handle, WORDS)[0]}"
-    author, face = _shown(author, WORDS, TITLE)
+    author, face = _shown(author, WORDS, TITLE, NUMBER)
     if not author:
         return [(made, WORDS)]
     if _width(f"by {author} · {made}", face, 32, 0) <= _ROOM:
