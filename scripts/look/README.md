@@ -396,6 +396,25 @@ on the live site. Run it after every change to the policy, the middleware, `next
 - `ways-out`: the pair's address and the API's socket are allowed. Its `info` line names the ways that stay open to a script that already runs: leaving the
   page, going to an address that answers 204 and fetching one ahead by speculation rules (both show nothing on the page), and WebRTC.
 
+## The shared pages: `share-check.mjs`
+
+Opens `/m/{book}`, `/m/{book}/{page}` and `/s/{link}` of a **production build** and checks what a chat app, a stranger and a log get to see of them. It starts
+the web server itself (3150) and answers for the API itself (8150), so both ports must be free and nothing else is needed. Not in `run-set.mjs`, which runs
+against the development server.
+
+```zsh
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
+node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,off,still,address,shots]
+```
+
+- `tags`, `alike`, `pages`, `lost`, `headers` ask without a browser: the tags stand in the head for each robot, a private manga answers like one that does not
+  exist to the byte, a strange page number is page 1, an API that does not answer gives plain tags within 2 seconds, and what goes with `/s/`.
+- `secret`, `off`, `still`, `address` are in Chrome: a secret link is in no address, header, storage or console line but the API's own header; it is turned off
+  while it is read; nothing moves when it is decided who is looking; the address follows the page. `shots` takes the pictures.
+
+Run it after every change to these pages, the reader, the middleware, `next.config.ts` or a link in the frame of the site, and after every update of Next: what
+its router tells the server with a request can change.
+
 ## The press check: `press-check.mjs`
 
 Presses every paid button of the book page and gets no answer, a refusal or a late answer, and checks that the page never says something false

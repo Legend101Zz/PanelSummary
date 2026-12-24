@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cookies, headers } from "next/headers";
-import { notFound } from "next/navigation";
+import NotFound from "@/app/not-found";
 import { Reader } from "@/components/reader/Reader";
 import { publicManga, siteOrigin } from "@/lib/serverApi";
 import { hasSession } from "@/lib/sessionCookie";
@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  */
 export default async function SharedManga({ params }: Props) {
   const { book, page } = await params;
-  if (!isBookId(book)) notFound();
+  if (!isBookId(book)) return <NotFound />;
   const asked = pageAsked(page);
   const found = await publicManga(book, asked);
   const known = typeof found === "string" ? null : found;

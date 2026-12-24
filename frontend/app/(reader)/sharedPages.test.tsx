@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import NotFound from "@/app/not-found";
 import { Reader, type SharedView } from "@/components/reader/Reader";
 
 // What the web server makes of an address that somebody shared: the tags, and what it hands to the reader. scripts/look/share-check.mjs looks at the whole answers.
@@ -7,12 +8,6 @@ const B = "0123456789abcdef01234567";
 const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const visitor = vi.hoisted(() => ({ headers: {} as Record<string, string>, cookies: {} as Record<string, string> }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers(visitor.headers), cookies: async () => ({ get: (name: string) => (name in visitor.cookies ? { value: visitor.cookies[name] } : undefined) }) }));
-vi.mock("next/navigation", async (original) => ({
-  ...(await original<typeof import("next/navigation")>()),
-  notFound: () => {
-    throw new Error("NOT FOUND");
-  },
-}));
 
 let api: Record<string, unknown>;
 let asked: [string, RequestInit][];
@@ -86,7 +81,46 @@ describe("/m/{book} and /m/{book}/{page}", () => {
   });
 
   it("what can be no book is not here, and nobody is asked about it", async () => {
-    for (const book of ["abc", "..%2Fauth%2Fme", B.toUpperCase(), `${B}0`]) await expect(manga(book), book).rejects.toThrow("NOT FOUND");
+    for (const book of ["abc", "..%2Fauth%2Fme", B.toUpperCase(), `${B}0`]) {
+      const { tags, screen } = await manga(book);
+      expect([tags, screen.type], book).toEqual([{ robots: { index: false } }, NotFound]);
+    }
     expect(asked).toEqual([]);
+  });
+});
+
+describe("/s/{link}", () => {
+  const linked = (link: string) => at(import("./s/[link]/page"), { link }) as unknown as Promise<{ tags: object; screen: ReactElement<object> }>;
+
+  it("opens the reader of the book that the link is of, with the picture of its card, and no robot keeps it", async () => {
+    const { tags, screen } = await linked(LINK);
+    expect(tags).toMatchObject({ robots: { index: false }, openGraph: { title: "Four Tales", images: [{ url: expect.stringMatching(/\/cards\/s\/c4rd\.png$/) }] } });
+    expect(JSON.stringify(tags)).not.toContain(LINK);
+    expect(screen.props).toEqual({ link: LINK, bookId: B, book: { title: "Four Tales", maker: "writer" }, signedIn: false });
+    for (const [url, init] of asked) {
+      expect(url).not.toContain(LINK);
+      expect(init.headers).toEqual({ "X-Share-Link": LINK });
+    }
+  });
+
+  it("a link that opens nothing is not here", async () => {
+    api["/links/me"] = undefined;
+    const { tags, screen } = await linked(LINK);
+    expect([tags, screen.type]).toEqual([{ robots: { index: false } }, NotFound]);
+  });
+
+  it("nor is what can be no link, and nobody is asked about it", async () => {
+    for (const link of ["short", `${LINK}.`, `${LINK}a`, "..%2Fme", LINK.replace("-", "%")]) {
+      const { tags, screen } = await linked(link);
+      expect([tags, screen.type], link).toEqual([{ robots: { index: false } }, NotFound]);
+    }
+    expect(asked).toEqual([]);
+  });
+
+  it("an API that does not answer gives the plain tags, and the reader asks whose link it is", async () => {
+    api["/links/me"] = new TypeError("fetch failed");
+    const { tags, screen } = await linked(LINK);
+    expect(tags).toEqual({ robots: { index: false } });
+    expect(screen.props).toEqual({ link: LINK, bookId: null, book: null, signedIn: false });
   });
 });

@@ -93,7 +93,7 @@ beforeEach(() => {
 describe("who shared it", () => {
   it("says so, in the words of the frame", () => {
     const html = renderToStaticMarkup(<SharedStrip title="Four Tales" maker="writer" />);
-    expect(html.replace(/<[^>]*>/g, "")).toBe("@writer shared Four Tales with you·Read the feed");
+    expect(html.replace(/<[^>]*>/g, "")).toBe("@writer shared Four Tales with youRead the feed");
     expect(html).toContain('role="note"');
     expect(html).toContain('href="/feed"');
     expect(renderToStaticMarkup(<SharedStrip title={"<img src=x>&"} maker="writer" />)).toContain("&lt;img src=x&gt;&amp;");

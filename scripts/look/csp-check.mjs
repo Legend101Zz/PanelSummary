@@ -142,6 +142,7 @@ function answer(path, world, search = "") {
   if (path === `/books/${B}/preflight`) return { book_id: B, scope: null, pdf_pages: 22, source_words: 4775, sections: 4, estimated_manga_pages: range(15, 20), estimated_cost_usd: range(0.3, 0.6), estimated_minutes: minutes, limits: LIMITS, within_limits: true, blocking_reasons: [], free: null };
   if (path === `/books/${B}/pdf/info`) return { book_id: B, title: sample.book.title, total_pages: sample.book.page_count };
   if (path === `/editions/${E}`) return editionDetail;
+  if (path === "/links/me") return { book_id: B, card: "c" };
   if (path === "/status") return { api: "ok", reduced: true, limits: LIMITS, plan_review_default: false };
   if (path === "/samples") return [{ id: sample.id, title: sample.book.title, installed: false }];
   if (path === `/samples/${sample.id}/preview`) return preview;
@@ -168,7 +169,7 @@ async function open({ width = 1440, theme = "light", world = {}, rewrite, naked 
   // The system says the other theme: a page in the chosen one shows that the head script ran.
   const ctx = await browser.newContext({ viewport: { width, height: phone ? 844 : 900 }, colorScheme: theme === "dark" ? "light" : "dark", reducedMotion: "reduce" });
   const seen = { violations: [], errors: [], scripts: new Map(), minimax: [], strays: [], saves: [], withKey: [], unanswered: [] };
-  const cors = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, authorization" };
+  const cors = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, authorization, x-share-link" };
   const toApi = (url) => url.startsWith(`${API}/`);
   await ctx.route((url) => toApi(url.href) || url.origin === MINIMAX, (route) => {
     const req = route.request();
@@ -288,6 +289,8 @@ const PAGES = [
   { name: "Privacy", path: "/privacy", done: [(tab) => tab.waitForSelector("main h1")] },
   { name: "a book", path: `/books/${B}`, done: [(tab) => tab.waitForSelector("main[data-state]"), art] },
   { name: "the reader", path: `/books/${B}/read?page=1`, done: [art] },
+  { name: "a page that somebody shared", path: `/m/${B}/2`, done: [art] },
+  { name: "a manga by its secret link", path: `/s/${"a".repeat(43)}`, done: [art] },
   { name: "the PDF viewer", path: `/books/${B}/source?page=3`, done: [picture(`img[src^="${API_SAID}/books/"]`)] },
   { name: "a book that is not there", path: `/books/${"0".repeat(24)}`, done: [heading("This manga is not here.")] },
   { name: "the 404", path: "/nope", status: 404, done: [heading("This page is not here.")] },

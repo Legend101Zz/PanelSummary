@@ -7,16 +7,17 @@ import styles from "./SharedStrip.module.css";
 export function SharedStrip({ title, maker }: { title: string; maker: string }) {
   return (
     <div role="note" className={styles.strip}>
-      <p className={styles.says}>
-        <b>@{maker}</b>
-        {SHARED.shared}
-        <bdi className={styles.title}>{title}</bdi>
-        {SHARED.withYou}
-      </p>
-      <span aria-hidden="true">·</span>
-      <Link href="/feed" prefetch={fetchAhead("/feed")} className={styles.feed}>
-        {SHARED.feed}
-      </Link>
+      <div className={styles.row}>
+        <p className={styles.says}>
+          <b>@{maker}</b>
+          {SHARED.shared}
+          <bdi className={styles.title}>{title}</bdi>
+          {SHARED.withYou}
+        </p>
+        <Link href="/feed" prefetch={fetchAhead("/feed")} className={styles.feed}>
+          {SHARED.feed}
+        </Link>
+      </div>
     </div>
   );
 }
