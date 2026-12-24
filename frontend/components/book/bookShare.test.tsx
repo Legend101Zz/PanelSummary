@@ -10,11 +10,12 @@ import BookPage from "@/app/(app)/books/[id]/page";
 import { ShareButton, type ShareButtonProps } from "@/components/share/ShareButton";
 import { KEEP_PRIVATE } from "@/lib/words";
 import { KeepPrivate, type KeepPrivateProps } from "./KeepPrivate";
+import { ContinueNext } from "./Parts";
 import { RunPanel, type RunPanelProps } from "./RunPanel";
 import { VisitorBook, type VisitorBookProps } from "./VisitorBook";
 
 // Share on the book page, and what the words beside Keep private say of a secret link.
-const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, asked: 0 }));
+const server = vi.hoisted(() => ({ book: {} as unknown, edition: {} as unknown, parts: null as unknown, asked: 0 }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useParams: () => ({ id: "b1" }), useRouter: () => ({ push: () => undefined }) }));
 vi.mock("@/lib/features", async (original) => ({ FEATURES: { ...(await original<typeof import("@/lib/features")>()).FEATURES, share: true } }));
@@ -23,7 +24,8 @@ vi.mock("@/lib/api", async (original) => ({
   getBook: async () => (server.asked++, server.book),
   listEditions: async () => [server.edition],
   getEdition: async () => server.edition,
-  getBookParts: async () => null,
+  getBookParts: async () => server.parts,
+  continueEdition: async () => ({ edition: server.edition }),
   getPreflight: async () => null,
   getStatus: async () => null,
   getMe: async () => ({ free: null }),
@@ -43,7 +45,7 @@ const me = (role: "owner" | "member" | null): MeState => ({ status: "ready", use
 
 beforeEach(() => {
   Object.assign(FEATURES, { share: true });
-  server.asked = 0;
+  Object.assign(server, { parts: null, asked: 0 });
   const page = emptyPage();
   vi.stubGlobal("window", page.window);
   vi.stubGlobal("document", page.document);
@@ -99,6 +101,19 @@ describe("Share on the book page", () => {
       }
       expect((await open(book(theirs), newest("drawing", ["accepted", "drawing"]), null)).share()!.part).toBe("e2");
       expect((await open(book(), newest("cancelled", ["accepted", "pending"]))).share()!.part).toBe("e2");
+    });
+
+    it("the page was open since before the part that others see now: the link names that one all the same", async () => {
+      for (const before of [{ feed_edition_id: null, undrawn: true }, { feed_edition_id: "e0" }]) {
+        server.parts = { can_continue: true, continue_from: "e1", remaining: [{ id: "s2", title: "Two", word_count: 100, page_start: 1, page_end: 2 }], parts: [] };
+        const s = await open(book(before), edition("complete", ["accepted"]));
+        expect(s.share()!.part).toBe("e1");
+        server.edition = newest("cancelled", ["pending"]);
+        s.props(ContinueNext)!.onContinue("e1", ["s2"]);
+        await s.settle();
+        expect((s.props(RunPanel) as RunPanelProps).edition.id).toBe("e2");
+        expect(s.share()?.part, JSON.stringify(before)).toBe("e1");
+      }
     });
   });
 

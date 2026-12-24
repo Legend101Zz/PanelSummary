@@ -14,6 +14,7 @@ import {
   getPreflight,
   getStatus,
   isActive,
+  isDrawn,
   listEditions,
   loadPage,
   redrawPage,
@@ -248,8 +249,10 @@ export default function BookPage() {
   const applyEdition = useCallback((next: EditionDetail) => {
     if (!reads.current.take(next)) return;
     if (!stopStillAsked(next)) setLocalStop(false);
-    if (initialReady.current === null) initialReady.current = next.pages.some((p) => p.page_number === 1 && p.status === "accepted");
+    if (initialReady.current === null) initialReady.current = isDrawn(next.pages, 1);
     setEdition(next);
+    // With its first page a newer part is the one that others see (backend/app/feed.py). The book may have been asked for before that.
+    if (isDrawn(next.pages, 1)) setBook((b) => (b && (b.feed_edition_id ?? "") < next.id ? { ...b, feed_edition_id: next.id, undrawn: false } : b));
     setEditionsLoaded(true);
     setRefused((r) => (r && !isStart(r.kind) ? refusalAfter(r, goOnAnswer(r, next), Date.now()) : r));
   }, []);
