@@ -32,12 +32,13 @@ export function BookSkeleton() {
             <Skeleton shape="line" width="45%" height={30} />
           </div>
           <div className={hero.body}>
-            {/* the maker's finished book has a card here (the run summary); a guest's has the one button. The card is empty and only the remembered maker view shows it */}
+            {/* the maker's finished book has a card here (the run summary); a guest's has the buttons alone. The card is empty and only the remembered maker view shows it */}
             <div className={hero.skCard} aria-hidden="true" data-reserve="book-card">
               <Skeleton shape="block" width="100%" height="100%" />
             </div>
             <div className={styles.skActions}>
               <Skeleton shape="block" width={222} height={56} />
+              <Skeleton shape="block" width={130} height={56} />
             </div>
           </div>
         </div>
