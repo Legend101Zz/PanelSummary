@@ -176,6 +176,8 @@ function linkPressed(on, { cookie = "" }) {
 /** A preview picture, with what it is of in words. */
 const picture = (path) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630"><path fill="#F4EFE3" d="M0 0h1200v630H0z"/><path fill="#4DB37E" d="M0 0h40v630H0z"/><text x="90" y="330" font-family="sans-serif" font-size="56">${path.replace("/cards/", "").slice(0, 34)}</text></svg>`;
 
+/** Runs it after so many milliseconds, or when the check lets it go. */
+const after = (when, run) => void (typeof when === "number" ? setTimeout(run, when) : when.then(run));
 const api = createServer((req, res) => {
   const cors = { "access-control-allow-origin": WEB.origin, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, x-share-link", "cache-control": "no-store" };
   if (req.method === "OPTIONS") return res.writeHead(204, cors).end();
@@ -190,27 +192,28 @@ const api = createServer((req, res) => {
   if (req.method === "POST" && path === `/books/${OWN}/link`) {
     let sent = "";
     req.on("data", (d) => (sent += d));
-    return req.on("end", () => {
+    // done when it is answered: a look from before finds the link as it was
+    return req.on("end", () => setTimeout(() => {
       const [status, said] = linkPressed(JSON.parse(sent).on, req.headers);
       if (!status) return req.socket.destroy();
-      setTimeout(() => res.writeHead(status, { ...cors, "content-type": "application/json" }).end(JSON.stringify(said)), takes.link);
-    });
+      res.writeHead(status, { ...cors, "content-type": "application/json" }).end(JSON.stringify(said));
+    }, takes.link));
   }
   if (req.method === "POST" && path === `/books/${OWN}/visibility`) {
     let sent = "";
     req.on("data", (d) => (sent += d));
     // the change is made when it is answered: a look from before finds the manga as it was
-    return req.on("end", () => setTimeout(() => {
+    return req.on("end", () => after(takes.visibility, () => {
       if (press !== "refused") books[OWN].visibility = JSON.parse(sent).visibility;
       if (press !== "refused" && books[OWN].visibility === "private") made = null;
       const { link: _link, ...book } = answer(`/books/${OWN}`, req.headers);
       res.writeHead(press === "refused" ? 503 : 200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(press === "refused" ? { detail: "PanelSummary is busy. Try again." } : book));
-    }, takes.visibility));
+    }));
   }
   const body = answer(path, req.headers, req.url.split("?")[1]);
   const say = () => res.writeHead(body === null ? 404 : 200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(body ?? { detail: "Nothing is here." }));
   if (fromBrowser && bookTakes && /^\/books\/\w+$/.test(path)) setTimeout(say, bookTakes);
-  else if (fromBrowser && path === "/books" && takes.list) setTimeout(say, takes.list);
+  else if (fromBrowser && path === "/books" && takes.list) after(takes.list, say);
   else say();
 });
 await new Promise((done, no) => api.once("error", no).listen(API.port, done));
@@ -992,7 +995,8 @@ const parts = {
       await inMenu(tab, "[data-share=off]").click();
       await inMenu(tab, "[data-share=yes]").click();
       await inMenu(tab, "[role=alert]").waitFor();
-      check((await link()) === second && !(await moved(tab)).length, `Turn off is refused: "${await inMenu(tab, "[role=alert]").textContent()}", and the link is there as before`);
+      const [stands, jumped] = [await link(), await moved(tab)];
+      check(stands === second && !jumped.length, `Turn off is refused: "${await inMenu(tab, "[role=alert]").textContent()}", and the link is there as before${stands === second ? "" : ` (it is ${stands})`}${jumped.length ? ` (moved: ${jumped.join()})` : ""}`);
       press = "lost";
       await inMenu(tab, "[data-share=off]").click();
       await inMenu(tab, "[data-share=yes]").click();
@@ -1056,14 +1060,16 @@ const parts = {
     press = "done";
     made = null;
     for (const [where, from, to, slow, ends, wants] of [
-      ["book page", "public", "private", { visibility: 1500 }, "done", ["nothing", "Make"]],
-      ["shelf", "public", "private", { visibility: 1500, list: 1500 }, "done", ["nothing", "Make"]],
-      ["shelf", "public", "private", { list: 2500 }, "done", ["Make", "Make"]],
-      ["book page", "public", "private", { visibility: 1500 }, "refused", ["nothing", "Public /m/{book}"]],
-      ["book page", "private", "public", { visibility: 1500 }, "done", ["nothing", "Public /m/{book}"]],
+      ["book page", "public", "private", ["visibility"], "done", ["nothing", "Make"]],
+      ["shelf", "public", "private", ["visibility", "list"], "done", ["nothing", "Make"]],
+      ["shelf", "public", "private", ["list"], "done", ["Make", "Make"]],
+      ["book page", "public", "private", ["visibility"], "refused", ["nothing", "Public /m/{book}"]],
+      ["book page", "private", "public", ["visibility"], "done", ["nothing", "Public /m/{book}"]],
     ]) {
       const { ctx, tab } = await openAt(where, from);
-      takes = { link: 150, visibility: 0, list: 0, ...slow };
+      let letGo;
+      const held = new Promise((done) => (letGo = done));
+      takes = { link: 150, visibility: 0, list: 0, ...Object.fromEntries(slow.map((what) => [what, held])) };
       press = ends;
       await moved(tab);
       await theSwitch(tab).click({ force: true });
@@ -1072,9 +1078,10 @@ const parts = {
       await menu(tab).waitFor();
       await tab.waitForTimeout(500);
       const early = await offers(tab);
-      await tab.waitForTimeout(2600);
+      letGo();
+      await tab.waitForTimeout(1500);
       const late = await offers(tab);
-      check(early === wants[0] && late === wants[1], `${where}, Keep private from ${from} to ${to} (${Object.entries(slow).map(([k, v]) => `${k} ${v} ms`).join(", ")}${ends === "done" ? "" : `, ${ends}`}), Share pressed 0.4 s later: the menu offers ${early}, then ${late}`);
+      check(early === wants[0] && late === wants[1], `${where}, Keep private from ${from} to ${to}${ends === "done" ? "" : `, ${ends}`}: Share pressed before the answer (${slow.join(", ")}) offers ${early}, and after it ${late}`);
       takes = { link: 150, visibility: 0, list: 0 };
       press = "done";
       await ctx.close();
@@ -1099,6 +1106,31 @@ const parts = {
       check(stays.join() === "1,Turning it off" && says === "The link is still on. Try again.", `while the link is being turned off Escape, Close and a press beside the menu do nothing ("${stays[1]}"); it is refused: "${says}", and then Escape closes it`);
       takes = { ...takes, link: 150 };
       press = "done";
+
+      // the server takes 13 seconds: nobody is kept in the menu for so long
+      await openMenu(tab);
+      takes = { ...takes, link: 13_000 };
+      await moved(tab); // the page behind may still have been coming in
+      await inMenu(tab, "[data-share=off]").click();
+      await inMenu(tab, "[data-share=yes]").click();
+      const pressed = Date.now();
+      await tab.waitForTimeout(8000);
+      await tab.keyboard.press("Escape");
+      const held = await menu(tab).count();
+      await inMenu(tab, "[role=alert]").waitFor();
+      const waited = Date.now() - pressed;
+      const unsure = [await inMenu(tab, "[role=alert]").textContent(), await tab.evaluate(() => document.activeElement.getAttribute("data-share")), (await moved(tab)).join()];
+      await tab.keyboard.press("Escape");
+      await menu(tab).waitFor({ state: "detached" });
+      await openMenu(tab, "[role=alert]"); // the link is on still, and is being turned off
+      const again = [await offers(tab), await inMenu(tab, "[role=alert]").textContent()];
+      await inMenu(tab, "[data-share=make]").waitFor();
+      check(held === 1 && waited > 9000 && waited < 11_500 && unsure.join("|") === "We can't tell yet if the link is off.|again|", `Turn off is not answered: after ${(waited / 1000).toFixed(1)} s the menu says "${unsure[0]}", the focus is on ${unsure[1]}, nothing moves${unsure[2] && ` (${unsure[2]})`}, and it can be closed`);
+      check(!again[0].startsWith("/s/") && again[1] === unsure[0] && (await offers(tab)) === "Make", `opened again meanwhile it offers ${again[0]} ("${again[1]}"), and when the answer is there ${await offers(tab)}`);
+      takes = { ...takes, link: 150 };
+      await tab.keyboard.press("Escape");
+      await menu(tab).waitFor({ state: "detached" });
+      made = "mAde_2".padEnd(43, "x");
 
       // turned off in another window
       await openMenu(tab);
