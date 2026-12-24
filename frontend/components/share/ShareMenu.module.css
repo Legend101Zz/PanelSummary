@@ -10,6 +10,7 @@
   padding: 18px 24px 22px;
   overflow: hidden auto;
   overscroll-behavior: contain;
+  scroll-padding: 18px;
   /* a shade on the lower edge while there is more below it (as in Modal.module.css) */
   background:
     linear-gradient(transparent, var(--app-card) 40%) left bottom / 100% 56px no-repeat local,

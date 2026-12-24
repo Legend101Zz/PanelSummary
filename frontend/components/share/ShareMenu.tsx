@@ -70,15 +70,16 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
   }, [now.at, busy]);
   const asks = ask === "asks";
 
-  // What had the focus can be gone after an answer or a press: then what stands in its place has it.
+  // What had the focus can be gone after an answer or a press: then what stands in its place has it. On a low screen that is brought into view too.
   const next = now.at === "none" ? "make" : now.at === "unknown" ? "again" : now.at !== "on" ? null : asks ? "keep" : ask === "asked" ? "off" : "copy";
-  const first = useRef(true);
+  const before = useRef(next);
   useLayoutEffect(() => {
-    if (first.current) return void (first.current = false);
+    if (before.current === next) return;
+    const to = next && root.current?.querySelector<HTMLElement>(`[data-share="${next}"]`);
+    if (to && before.current) (to.closest("[data-share-off]") ?? to).scrollIntoView({ block: "nearest" });
+    before.current = next;
     const has = document.activeElement;
-    if (has && has !== document.body) return;
-    const to = (next && root.current?.querySelector<HTMLElement>(`[data-share="${next}"]`)) || root.current?.closest<HTMLElement>("[role=dialog]");
-    to?.focus({ preventScroll: true });
+    if (!has || has === document.body) (to || root.current?.closest<HTMLElement>("[role=dialog]"))?.focus({ preventScroll: true });
   }, [next]);
 
   const isPublic = now.at === "public";
@@ -96,7 +97,7 @@ export function ShareMenu({ book, page, onClose, onChange, returnFocusTo, closin
       <div inert={busy === "off"} className={styles.going}>
         {send(linkHref(link))}
       </div>
-      <div className={styles.off}>
+      <div className={styles.off} data-share-off="">
         <div role={asks ? "group" : undefined} aria-label={asks ? SHARE.offAsk : undefined} className={styles.offRow}>
           {asks ? (
             <>

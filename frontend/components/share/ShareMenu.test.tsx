@@ -104,7 +104,8 @@ function open(over: Partial<ShareMenuProps> = {}) {
   const onClose = vi.fn();
   const onChange = vi.fn();
   const focused: string[] = [];
-  const node = (what: string) => ({ focus: () => void focused.push(what) });
+  const viewed: string[] = [];
+  const node = (what: string) => ({ focus: () => void focused.push(what), scrollIntoView: () => void viewed.push(what), closest: () => (/keep|"off/.test(what) ? node("the words about turning it off") : null) });
   const s = stage(ShareMenu, { book: PRIVATE, onClose, onChange, ...over }, [], () => ({ querySelector: (what: string) => node(what), closest: () => node("dialog") }));
   // what holds a place for later is not what the menu shows
   const shown = <Q,>(type: (props: Q) => ReactNode): Q | undefined => {
@@ -117,6 +118,7 @@ function open(over: Partial<ShareMenuProps> = {}) {
     onClose,
     onChange,
     focused,
+    viewed,
     sent: () => shown(SendLink),
     preview: () => s.props(Preview)!,
     button,
@@ -243,6 +245,18 @@ describe("turning the link off", () => {
     expect([m.focused.at(-1), m.button("Turn off this link")]).toEqual(['[data-share="keep"]', undefined]);
     await m.press("Keep the link");
     expect([server.asked, m.focused.at(-1), !!m.sent()]).toEqual([[], '[data-share="off"]', true]);
+  });
+
+  it("on a low screen what comes after a press is brought into view, with the words that belong to it; not when the menu opens", async () => {
+    const m = await withLink();
+    expect(m.viewed).toEqual([]);
+    await m.press("Turn off this link");
+    expect(m.viewed).toEqual(["the words about turning it off"]);
+    await m.press("Turn it off");
+    await m.settle();
+    await m.press("Make a secret link");
+    await m.settle();
+    expect(m.viewed.slice(-2)).toEqual(['[data-share="make"]', '[data-share="copy"]']);
   });
 
   it("then it is off: no link is shown any more, and the next one is new", async () => {

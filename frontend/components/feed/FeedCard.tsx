@@ -25,6 +25,8 @@ export interface FeedCardProps {
   onPage: (page: number) => void;
   /** Save, or what stands in its place. */
   save?: ReactNode;
+  /** Share, of the page on the card. */
+  share?: ReactNode;
   /** What else can be done with it. */
   menu?: ReactNode;
   /** The manga after this one, when it is known. */
@@ -40,7 +42,7 @@ function ReadIcon() {
 }
 
 /** One manga of the feed: its page, to turn in place, and what it is. On a phone the words stand under the page, on a desktop beside it. */
-export function FeedCard({ item, current, page, onPage, save, menu, next, onNext, onGone }: FeedCardProps) {
+export function FeedCard({ item, current, page, onPage, save, share, menu, next, onNext, onGone }: FeedCardProps) {
   const { svg, retry } = usePageArt(item.edition_id, page, onGone);
   const reduced = useReducedMotion();
   const roomForNext = useMedia("(min-width: 1151px)");
@@ -152,9 +154,10 @@ export function FeedCard({ item, current, page, onPage, save, menu, next, onNext
             <Button variant="primary" size="lg" href={`/books/${item.book_id}/read?edition=${item.edition_id}&page=${page}`} prefetch={false} accessibleName={`Read from page ${page}`} iconStart={<ReadIcon />} className={styles.read}>
               Read<span className={styles.fromPage}> from page {page}</span>
             </Button>
-            {save || menu ? (
+            {save || share || menu ? (
               <div className={styles.more}>
                 {save}
+                {share}
                 {menu}
               </div>
             ) : null}

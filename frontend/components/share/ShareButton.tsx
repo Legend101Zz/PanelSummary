@@ -74,7 +74,7 @@ export function ShareButton({ book, page, onChange, size, fullWidth, className }
   return (
     <>
       <span className={cx(styles.root, fullWidth && styles.full, className)}>
-        <Button size={size} fullWidth={fullWidth} className={styles.button} accessibleName={SHARE.share} aria-haspopup="dialog" iconStart={<ShareIcon size={20} />} loading={state === "loading"} onClick={press} {...ahead}>
+        <Button size={size} fullWidth={fullWidth} accessibleName={SHARE.share} aria-haspopup="dialog" iconStart={<ShareIcon size={20} />} loading={state === "loading"} onClick={press} {...ahead}>
           <span className={styles.word}>{SHARE.share}</span>
         </Button>
         {state === "failed" ? (

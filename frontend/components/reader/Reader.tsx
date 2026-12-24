@@ -53,6 +53,8 @@ import {
 } from "@/components/book/startCheck";
 import { CardMenu } from "@/components/feed/CardMenu";
 import { SaveButton } from "@/components/feed/SaveButton";
+import { ShareButton, canShare } from "@/components/share/ShareButton";
+import type { ShareSubject } from "@/components/share/ShareMenu";
 import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
 import { useSaves } from "@/components/feed/useSaves";
 import { SvgPage } from "@/components/SvgPage";
@@ -120,6 +122,8 @@ const IN_FEED_MS = 1000;
 const AGAIN_MS = 1000;
 /** The browser shows an address again that it had already: a reload, or Back. */
 const openedAgain = () => /^(reload|back)/.test((performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "");
+/** In the place that is held for Share before the manga is known. */
+const NOBODYS: ShareSubject = { id: "", title: "", author: "", owner_handle: "", visibility: "private" };
 export const isGone = (e: unknown) => e instanceof ApiError && e.status === 404;
 
 export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView }) {
@@ -836,6 +840,13 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   // Somebody else's manga: the strip that says who shared it, and the menu. A browser without a session is not the maker's, so a shared page has them at once.
   const by = book ? (book.mine || late ? null : { title: book.title, maker: book.owner_handle }) : unsure ? null : shared?.book;
   const held = unsure && !late;
+  // Share: its place in the bar is held from the start, so nothing moves when it is known whether this person can share the manga. Whoever reads with a
+  // secret link cannot send it on from here: only its maker gives that link, and the link is in no page's hands.
+  const subject: ShareSubject | null = book ?? (shared?.book ? { id: bookId, title: shared.book.title, author: "", owner_handle: shared.book.maker, visibility: "public", feed_edition_id: null } : null);
+  const sharable = book ? canShare(book) : !!subject;
+  // a link to a page opens the edition of the feed
+  const pageToShare = accepted && !finOpen && !!editionId && book?.feed_edition_id === editionId ? pos.page : undefined;
+  const lookAgain = () => void read.getBook(bookId).then(setBook, () => undefined);
   const strip = onShared && by?.maker ? <SharedStrip title={by.title} maker={by.maker} /> : null;
 
   return (
@@ -861,6 +872,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
                 " "
               )}
             </p>
+            {FEATURES.share && !link ? <ShareButton book={subject ?? NOBODYS} page={pageToShare} onChange={lookAgain} size="sm" className={`${styles.share} ${sharable ? "" : styles.unseen}`} /> : null}
           </div>
           {finOpen ? (
             // FIN keeps the tools row's box (empty, no control), so the counter and the page strip stay where they were
@@ -975,6 +987,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
             nextHref={nextMangaHref(bookId)}
             feedHref={feedHref(bookId)}
             save={canSave(book) ? <SaveButton bookId={bookId} saved={saves[bookId] ?? book.saved === true} mine={false} bookHref={bookHref} next={link && feedHref(bookId)} onChange={(saved) => keepSave(bookId, saved)} /> : null}
+            share={book?.mine && !link && canShare(book) ? <ShareButton book={book} onChange={lookAgain} size="lg" /> : null}
             madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : visiting ? { mine: false, owner_handle: null } : null}
           />
         ) : null}
