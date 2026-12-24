@@ -1,5 +1,4 @@
-import { API_URL, type BookAccess } from "@/lib/api";
-import { sharedHref } from "@/lib/shareAddress";
+import type { BookAccess } from "@/lib/api";
 
 /**
  * The title that may go out: the one that others read. `title` can be the name of the file, which the server tells to those who may edit the manga alone.
@@ -28,7 +27,3 @@ export function shareTargets(url: string, title: string | null): { whatsapp: str
     email: `mailto:?${asked({ subject: text, body: url })}`,
   };
 }
-
-/** The picture beside a link in a chat, the same that lib/shareTags.ts names: of a public manga or one page of it, and of what a secret link opens. */
-export const mangaCard = (bookId: string, page: number): string => `${API_URL}/cards${sharedHref(bookId, page)}.png`;
-export const linkCard = (card: string): string => `${API_URL}/cards/s/${card}.png`;

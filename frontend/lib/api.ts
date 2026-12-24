@@ -811,7 +811,7 @@ export const withLink = (link: string) => {
   const headers = { "X-Share-Link": link };
   const read = <T>(path: string) => request<T>(path, { headers });
   return {
-    /** 404 once the link was turned off. The reader waits for it with each page, and asks once more: together no longer than for anything else. */
+    /** 404 once the link was turned off. The reader asks with each page, and once more when no answer came: together no longer than for anything else. */
     whose: () => request<LinkedBook>("/links/me", { headers }, READ_LIMIT_MS / 2),
     getBook: (bookId: string) => read<BookAnswer>(`/books/${bookId}`).then(forPage),
     listEditions: (bookId: string) => read<Edition[]>(`/books/${bookId}/editions`),
@@ -829,6 +829,9 @@ export const isActive = (status: EditionStatus | undefined | null) => !!status &
  */
 export const editionShown = <E extends Pick<Edition, "id" | "pages_accepted">>(editions: E[], inFeed?: string | null): E | undefined =>
   editions.find((e) => e.id === inFeed) ?? editions.find((e) => e.pages_accepted > 0) ?? editions[0];
+export const isDrawn = (pages: Pick<EditionPageSummary, "page_number" | "status">[], page: number): boolean => pages.some((p) => p.page_number === page && p.status === "accepted");
+/** Whether a link to this manga may name this edition (`?part=`): it is one of this very manga, and its first page is drawn. The picture has the same rule (`is_a_part`, backend/app/cards.py). */
+export const isPartOf = ({ book_id, pages }: Pick<EditionDetail, "book_id" | "pages">, bookId: string): boolean => book_id === bookId && isDrawn(pages, 1);
 
 // ---------------------------------------------------------------------------
 // Server status (GET /status). Never holds a key, a token or a database URL.

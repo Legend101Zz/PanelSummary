@@ -72,12 +72,21 @@ describe("Share in the reader", () => {
   it("has the manga and the page that is on the screen", async () => {
     const s = open();
     await s.settle();
-    expect(s.bar()).toMatchObject({ seen: true, page: 2, book: { id: B, title: "Four Tales", author: "A. Writer", owner_handle: "writer", visibility: "public", feed_edition_id: "e1" } });
+    expect(s.bar()).toMatchObject({ seen: true, page: 2, part: "e1", book: { id: B, title: "Four Tales", author: "A. Writer", owner_handle: "writer", visibility: "public" } });
     await s.next();
-    expect(s.bar()!.page).toBe(3);
+    expect(s.bar()).toMatchObject({ page: 3, part: "e1" });
   });
 
-  it("at FIN, on a page that is not drawn, and in an edition that is not the one of the link, it is the whole manga alone", async () => {
+  it("names the part that is open, whichever the feed has, and its page with it", async () => {
+    for (const feed_edition_id of ["e2", null, undefined]) {
+      server.book = book({ feed_edition_id });
+      const s = open();
+      await s.settle();
+      expect(s.bar(), String(feed_edition_id)).toMatchObject({ seen: true, page: 2, part: "e1" });
+    }
+  });
+
+  it("at FIN, on a page that is not drawn, and in a part whose first page is not drawn (no link opens that one yet), it is the whole manga alone", async () => {
     const end = open();
     await end.settle();
     await end.next();
@@ -90,10 +99,10 @@ describe("Share in the reader", () => {
     await gap.settle();
     expect([gap.bar()!.seen, gap.bar()!.page]).toEqual([true, undefined]);
 
-    Object.assign(server, { edition: edition(), undrawn: [], book: book({ feed_edition_id: "e2" }) });
+    Object.assign(server, { edition: edition([1]), undrawn: [1] });
     const other = open();
     await other.settle();
-    expect([other.bar()!.seen, other.bar()!.page]).toEqual([true, undefined]);
+    expect(other.bar()).toMatchObject({ seen: true, page: undefined, part: "e1" });
   });
 
   it("holds its place before the book is known, and where there is nothing to share", async () => {
@@ -138,7 +147,7 @@ describe("Share in the reader", () => {
       await s.settle();
       await s.next();
       expect(s.props(Fin)).toBeTruthy();
-      if (mine) expect(s.fin()).toMatchObject({ book: { id: B } });
+      if (mine) expect(s.fin()).toMatchObject({ book: { id: B }, part: "e1" });
       else expect(s.fin()).toBeNull();
       expect(s.fin()?.page).toBeUndefined();
     }

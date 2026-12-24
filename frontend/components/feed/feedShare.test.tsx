@@ -46,7 +46,7 @@ describe("Share on the cards of the feed", () => {
   it("is of the manga on the card and the page that it stands on, on one's own too, and asks the server nothing", async () => {
     const s = await open();
     expect(s.share("a")!.type).toBe(ShareButton);
-    expect(s.share("a")!.props).toMatchObject({ page: 1, book: { id: "a", title: "Title a", author: "A. Writer", owner_handle: "writer", visibility: "public", feed_edition_id: "e-a" } });
+    expect(s.share("a")!.props).toMatchObject({ page: 1, part: "e-a", book: { id: "a", title: "Title a", author: "A. Writer", owner_handle: "writer", visibility: "public" } });
     s.card("a").onPage(4);
     s.draw();
     expect(s.share("a")!.props.page).toBe(4);

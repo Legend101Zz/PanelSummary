@@ -3,7 +3,7 @@
  * the visitor goes along, so a private manga gets the same tags as one that does not exist, also when its own maker opens the page.
  */
 import { cache } from "react";
-import { API_URL, editionShown, type BookDetail, type Edition, type EditionDetail, type LinkedBook } from "./api";
+import { API_URL, editionShown, isDrawn, isPartOf, type BookDetail, type Edition, type EditionDetail, type LinkedBook } from "./api";
 
 /** The page waits for its tags. This is the most, for all the questions together. */
 export const SERVER_LIMIT_MS = 2000;
@@ -17,8 +17,13 @@ export interface SharedBook {
   /** Of a secret link: the address of its picture. */
   card?: string;
 }
+/** The page and the part that the address names, as far as they are there. */
+interface Place {
+  page: number;
+  part: string | null;
+}
 /** `gone`: a stranger is told that it is not there. `lost`: nobody can say, so the reader has to ask by itself. */
-export type Shared = { book: SharedBook; page: number } | "gone" | "lost";
+export type Shared = (Place & { book: SharedBook }) | "gone" | "lost";
 
 class Gone extends Error {}
 
@@ -51,27 +56,34 @@ async function drawnPage(read: Read, id: string, page: number, book: Promise<Boo
   if (page === 1) return 1;
   const [editions, { feed_edition_id }] = await Promise.all([read<Edition[]>(`/books/${id}/editions`), book]);
   const edition = editionShown(editions, feed_edition_id);
-  const pages = edition ? (await read<EditionDetail>(`/editions/${edition.id}`)).pages : [];
-  return pages.some((p) => p.page_number === page && p.status === "accepted") ? page : 1;
+  return edition && isDrawn((await read<EditionDetail>(`/editions/${edition.id}`)).pages, page) ? page : 1;
+}
+
+/** A part that is none of this very manga, that this visitor may not read or that has no first page is as if none had been named. */
+async function placeOf(read: Read, id: string, asked: Place, book: Promise<BookDetail>): Promise<Place> {
+  const { page, part } = asked;
+  const edition = part ? await read<EditionDetail>(`/editions/${part}`).catch((e) => (e instanceof Gone ? null : Promise.reject(e))) : null;
+  if (edition && isPartOf(edition, id)) return { page: isDrawn(edition.pages, page) ? page : 1, part };
+  return { page: await drawnPage(read, id, page, book), part: null };
+}
+
+async function shared(read: Read, id: string, asked: Place): Promise<Place & { book: SharedBook }> {
+  const answer = read<BookDetail>(`/books/${id}`);
+  const [book, place] = await Promise.all([told(id, answer), placeOf(read, id, asked, answer)]);
+  return { book, ...place };
 }
 
 // kept for one request: the tags and the page itself ask the same
 
-export const publicManga = cache(
-  (id: string, asked: number): Promise<Shared> =>
-    asStranger(async (read) => {
-      const answer = read<BookDetail>(`/books/${id}`);
-      const [book, page] = await Promise.all([told(id, answer), drawnPage(read, id, asked, answer)]);
-      return { book, page };
-    }),
-);
+export const publicManga = cache((id: string, page: number, part: string | null = null): Promise<Shared> => asStranger((read) => shared(read, id, { page, part })));
 
 export const linkedManga = cache(
-  (link: string): Promise<Shared> =>
+  (link: string, part: string | null = null): Promise<Shared> =>
     asStranger(
       async (read) => {
         const { book_id, card } = await read<LinkedBook>("/links/me");
-        return { book: { ...(await told(book_id, read(`/books/${book_id}`))), card }, page: 1 };
+        const { book, ...place } = await shared(read, book_id, { page: 1, part });
+        return { book: { ...book, card }, ...place };
       },
       { "X-Share-Link": link },
     ),

@@ -687,7 +687,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
             <div className={styles.actions} data-actions="">
               {actions.map((a, i) => (a.action === "unsave" ? null : actionButton(a, i)))}
               {/* never the first: that is where Resume drawing is, or was */}
-              {sharable || hadShare ? <ShareButton key="share" book={shared} onChange={onShare} className={cx(styles.share, !sharable && styles.unseen)} /> : null}
+              {sharable || hadShare ? <ShareButton key="share" book={shared} part={editionId} onChange={onShare} className={cx(styles.share, !sharable && styles.unseen)} /> : null}
               {actions.map((a, i) => (a.action === "unsave" ? actionButton(a, i) : null))}
             </div>
             {!keepPrivate ? null : book.hidden ? (

@@ -252,7 +252,7 @@ export function RunPanel(p: RunPanelProps) {
   // under a paid button and all that can stand in its place, never at its side: it must not lie where that button was a moment ago
   const shareUnder = canShare(p.book) ? (
     <div className={styles.actions}>
-      <ShareButton book={p.book} size="sm" onChange={p.onShare} className={styles.keepSize} />
+      <ShareButton book={p.book} part={e.id} size="sm" onChange={p.onShare} className={styles.keepSize} />
     </div>
   ) : null;
   const placeHint = p.readHint && p.canRead ? <p className={styles.soft}>{p.readHint}</p> : null;
@@ -585,7 +585,7 @@ export function RunPanel(p: RunPanelProps) {
       ) : readHere || canShare(p.book) ? (
         <div className={styles.actions}>
           {readHere}
-          {canShare(p.book) ? <ShareButton book={p.book} size="lg" onChange={p.onShare} /> : null}
+          {canShare(p.book) ? <ShareButton book={p.book} part={e.id} size="lg" onChange={p.onShare} /> : null}
         </div>
       ) : null}
       {/* finished has no paid button of its own: the reason is here only as the answer to Draw this page again */}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isBookId, isLink, pageAsked, sharedHref, underLink } from "./shareAddress";
+import { cardPath, isBookId, isLink, linkCardPath, linkHref, pageAsked, partAsked, sharedHref, underLink } from "./shareAddress";
 
 const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 
@@ -12,6 +12,23 @@ describe("the address of a shared page", () => {
   });
   it("a page is what it says, and none is page 1", () => {
     expect([pageAsked("1"), pageAsked("3"), pageAsked("99"), pageAsked("1200"), pageAsked(undefined)]).toEqual([1, 3, 99, 1200, 1]);
+  });
+});
+
+describe("the part that an address names", () => {
+  const PART = "76543210fedcba9876543210";
+  it("goes with every address that is sent, and with the picture of each", () => {
+    expect([sharedHref("b1", 1, PART), sharedHref("b1", 3, PART), linkHref(LINK, PART)]).toEqual([`/m/b1?part=${PART}`, `/m/b1/3?part=${PART}`, `/s/${LINK}?part=${PART}`]);
+    expect([cardPath("b1", 1, PART), cardPath("b1", 3, PART), linkCardPath("c4rd", PART)]).toEqual([`/cards/m/b1.png?part=${PART}`, `/cards/m/b1/3.png?part=${PART}`, `/cards/s/c4rd.png?part=${PART}`]);
+  });
+  it("without one there is no question mark", () => {
+    for (const none of [null, undefined, ""]) expect([sharedHref("b1", 3, none), linkHref(LINK, none), cardPath("b1", 1, none), linkCardPath("c4rd", none)]).toEqual(["/m/b1/3", `/s/${LINK}`, "/cards/m/b1.png", "/cards/s/c4rd.png"]);
+  });
+  it("is read from the address as Next gives it to the server, and as the browser has it", () => {
+    expect([partAsked(PART), partAsked([PART]), partAsked(new URLSearchParams(`x=1&part=${PART}`).getAll("part"))]).toEqual([PART, PART, PART]);
+  });
+  it("what can be none is as none, and so are two", () => {
+    for (const no of [undefined, "", [], [""], [PART, PART], [PART, ""], ["", PART], PART.toUpperCase(), ` ${PART}`, `${PART} `, `${PART}\n`, `${PART}0`, PART.slice(1), PART.replace("7", "g"), PART.replace("7", "７"), `${PART},${PART}`, "../jobs", "%", "a".repeat(5000)]) expect(partAsked(no), JSON.stringify(no)).toBeNull();
   });
 });
 

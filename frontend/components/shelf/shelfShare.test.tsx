@@ -78,7 +78,7 @@ async function pick(b: ShelfBook, over: Partial<PickedVolumeProps> = {}) {
 describe("Share on a picked-up volume", () => {
   it("is of the whole manga, after what the volume is picked up for", async () => {
     const done = await pick(book("complete"));
-    expect(done.share()).toMatchObject({ book: { id: "prince", title: "Two Tales", visibility: "public", feed_edition_id: "e1" } });
+    expect(done.share()).toMatchObject({ part: "e1", book: { id: "prince", title: "Two Tales", visibility: "public" } });
     expect(done.share()!.page).toBeUndefined();
     expect(done.names().at(-1)).toBe("Share");
     // never where Resume drawing is, or was: that is the first one, and what it reads stays between them

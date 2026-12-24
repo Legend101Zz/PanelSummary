@@ -70,7 +70,7 @@ describe("Share on the book page", () => {
   ])("one's own manga, %s: the whole of it, also a private one", async (_, e) => {
     for (const visibility of ["public", "private"] as const) {
       const s = await open(book({ visibility }), e);
-      expect(s.share(), visibility).toMatchObject({ book: { id: "b1", visibility, feed_edition_id: "e1" } });
+      expect(s.share(), visibility).toMatchObject({ part: "e1", book: { id: "b1", visibility } });
       expect(s.share()!.page).toBeUndefined();
     }
   });
@@ -99,7 +99,7 @@ describe("Share on the book page", () => {
 
   it("somebody else's manga that can be read", async () => {
     const theirs = { mine: false, can_edit: false, can_make: false, can_see_source: false };
-    expect((await open(book(theirs), edition("complete", ["accepted"]), null)).share()).toMatchObject({ book: { id: "b1" } });
+    expect((await open(book(theirs), edition("complete", ["accepted"]), null)).share()).toMatchObject({ part: "e1", book: { id: "b1" } });
     expect((await open(book(theirs), edition("drawing", ["accepted", "drawing"]), null)).share()).toBeTruthy();
     expect((await open(book({ ...theirs, undrawn: true }), edition("drawing", ["drawing"]), null)).share()).toBeUndefined();
   });

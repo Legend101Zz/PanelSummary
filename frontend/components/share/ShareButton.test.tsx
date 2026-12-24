@@ -25,7 +25,7 @@ vi.mock("./menuFile", () => ({
   },
 }));
 
-const BOOK: ShareSubject = { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "public", mine: true, feed_edition_id: "e1" };
+const BOOK: ShareSubject = { id: "b1", title: "Four Tales", author: "", owner_handle: "writer", visibility: "public", mine: true };
 let site: ReturnType<typeof addressed>;
 let another: object | null;
 
@@ -39,10 +39,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function button(props: { book?: ShareSubject; page?: number; onChange?: () => void } = {}) {
+function button(props: { book?: ShareSubject; part?: string | null; page?: number; onChange?: () => void } = {}) {
   /** The button's own place on the page: whether what has the focus is in it. */
   const place = { contains: (el: unknown) => el === opener };
-  const s = stage(ShareButton, { book: BOOK, ...props }, [], () => place);
+  const s = stage(ShareButton, { book: BOOK, part: "e1", ...props }, [], () => place);
   const el = () => s.props(Button)!;
   const opener = { isConnected: true, out: false, closest: () => (opener.out ? {} : null) };
   return {
@@ -74,19 +74,19 @@ describe("the Share button", () => {
     expect([file.asked, b.words(), b.menu()]).toEqual([1, "", undefined]);
   });
 
-  it("a press loads it and opens it with the page that was on the screen at the press", async () => {
+  it("a press loads it and opens it with the part and the page that were on the screen at the press", async () => {
     let come = () => {};
     file.held = new Promise((r) => (come = r));
     const b = button({ page: 3 });
     b.press();
     expect([b.el().loading, b.menu()]).toEqual([true, undefined]);
-    b.again({ book: BOOK, page: 4 }); // the page is turned while the menu is on its way
+    b.again({ book: BOOK, part: "e1", page: 4 }); // the page is turned while the menu is on its way
     come();
     await b.settle();
     expect(b.el().loading).toBe(false);
-    expect(b.menu()).toMatchObject({ book: BOOK, page: 3, returnFocusTo: b.opener, closing: false });
-    b.again({ book: BOOK, page: 5 }); // and under the menu
-    expect(b.menu()!.page).toBe(3);
+    expect(b.menu()).toMatchObject({ book: BOOK, part: "e1", page: 3, returnFocusTo: b.opener, closing: false });
+    b.again({ book: BOOK, part: "e2", page: 5 }); // and under the menu, also when a newer part has begun
+    expect(b.menu()).toMatchObject({ part: "e1", page: 3 });
   });
 
   it("once it is loaded a press opens it at once, and each opening is a new menu", async () => {
@@ -106,7 +106,7 @@ describe("the Share button", () => {
     const b = button();
     b.press();
     await b.settle();
-    expect([b.menu(), b.el().loading, b.words()]).toEqual([undefined, false, "The share menu could not be loaded. Try again."]);
+    expect([b.menu(), b.el().loading, b.words()]).toEqual([undefined, false, "The share menu could not be loaded. Reload the page and try again."]);
     site.later(6000);
     b.draw();
     expect(b.words()).toBe("");
@@ -142,15 +142,15 @@ describe("the menu while it is open", () => {
 
   it("has the manga as the page has it now, not as it was at the press", async () => {
     const b = await opened();
-    b.again({ book: { ...BOOK, visibility: "private" } });
+    b.again({ part: "e1", book: { ...BOOK, visibility: "private" } });
     expect(b.menu()!.book.visibility).toBe("private");
-    b.again({ book: { ...BOOK, visibility: "private", turning: "public" } });
+    b.again({ part: "e1", book: { ...BOOK, visibility: "private", turning: "public" } });
     expect(b.menu()!.book.turning).toBe("public");
   });
 
   it("keeps its own manga when the place of the button goes over to another one, or to none", async () => {
     const b = await opened();
-    b.again({ book: { ...BOOK, id: "b2", title: "Another" } });
+    b.again({ part: "e1", book: { ...BOOK, id: "b2", title: "Another" } });
     expect(b.menu()!.book).toEqual(BOOK);
   });
 });

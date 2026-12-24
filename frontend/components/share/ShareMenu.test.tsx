@@ -8,6 +8,8 @@ import { Modal } from "@/components/account/Modal";
 import { Preview, SendLink, ShareMenu, type ShareMenuProps } from "./ShareMenu";
 
 const B = "0123456789abcdef01234567";
+/** The part that is on the page behind. */
+const PART = "76543210fedcba9876543210";
 const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const NEW_LINK = LINK.replace("sEcret", "nEw___");
 const no = (status: number) => new ApiError("x", status);
@@ -21,6 +23,7 @@ const server = vi.hoisted(() => ({
   user: { id: "me" } as { id: string } | null | "lost",
   link: null as string | null,
   held: null as Promise<void> | null,
+  undrawn: [] as string[],
 }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("@/lib/api", async (original) => {
@@ -57,7 +60,7 @@ vi.mock("@/lib/api", async (original) => {
       if (server.user === "lost") throw new real.ApiError("x", 0);
       return { user: server.user };
     },
-    loadPage: (edition: string, page: number) => say(`page ${edition} ${page}`, "page", () => ({ svg: "<svg/>" })),
+    loadPage: (edition: string, page: number) => say(`page ${edition} ${page}`, "page", () => ({ svg: server.undrawn.includes(edition) ? null : `<svg id="${edition}"/>` })),
   };
 });
 const me = vi.hoisted(() => ({ refresh: vi.fn(async () => undefined), role: "member" }));
@@ -69,7 +72,7 @@ const book = (over: Partial<BookDetail> = {}): ShareMenuProps["book"] => ({ id: 
 const PRIVATE = book({ visibility: "private" });
 
 beforeEach(() => {
-  Object.assign(server, { book: { id: B, visibility: "private", mine: true, hidden: false }, asked: [], next: {}, user: { id: "me" }, link: null, held: null });
+  Object.assign(server, { book: { id: B, visibility: "private", mine: true, hidden: false }, asked: [], next: {}, user: { id: "me" }, link: null, held: null, undrawn: [] });
   me.refresh.mockClear();
   me.role = "member";
   motion.reduced = false;
@@ -110,7 +113,7 @@ function open(over: Partial<ShareMenuProps> = {}) {
   const focused: string[] = [];
   const viewed: string[] = [];
   const node = (what: string) => ({ focus: () => void focused.push(what), scrollIntoView: () => void viewed.push(what), closest: () => (/keep|"off/.test(what) ? node("the words about turning it off") : null) });
-  const props: ShareMenuProps = { book: PRIVATE, onClose, onChange, ...over };
+  const props: ShareMenuProps = { book: PRIVATE, part: PART, onClose, onChange, ...over };
   const s = stage(ShareMenu, props, [], () => ({ querySelector: (what: string) => node(what), closest: () => node("dialog") }));
   // what holds a place for later is not what the menu shows
   const shown = <Q,>(type: (props: Q) => ReactNode): Q | undefined => {
@@ -150,11 +153,11 @@ async function opened(over: Partial<ShareMenuProps> = {}) {
 }
 
 describe("a public manga", () => {
-  it("shares its normal link, with the very picture that a chat gets; nothing is asked", async () => {
+  it("shares its normal link to the part that is on the page, with the very picture that a chat gets; nothing is asked", async () => {
     const m = await opened({ book: book() });
     expect(m.props(Modal)!.label).toBe("Share Four Tales");
-    expect(m.sent()).toMatchObject({ url: `https://site.test/m/${B}`, title: "Four Tales" });
-    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/m/${B}.png`, instead: { edition: "e1", page: 1 } });
+    expect(m.sent()).toMatchObject({ url: `https://site.test/m/${B}?part=${PART}`, title: "Four Tales" });
+    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/m/${B}.png?part=${PART}`, instead: undefined });
     expect(m.words()).toContain("Public: it also shows in the feed.");
     expect([m.choices().length, server.asked]).toEqual([0, []]);
   });
@@ -163,17 +166,22 @@ describe("a public manga", () => {
     const m = await opened({ book: book(), page: 3 });
     expect(m.words()).toContain("Whole manga This page (page 3)");
     expect(m.choices().map((c) => c.props.checked)).toEqual([false, true]);
-    expect(m.sent()).toMatchObject({ url: `https://site.test/m/${B}/3`, title: "Four Tales, page 3" });
-    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/m/${B}/3.png`, page: 3, instead: { edition: "e1", page: 3 } });
+    expect(m.sent()).toMatchObject({ url: `https://site.test/m/${B}/3?part=${PART}`, title: "Four Tales, page 3" });
+    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/m/${B}/3.png?part=${PART}`, page: 3, instead: undefined });
     (m.choices()[0].props.onChange as () => void)();
     m.draw();
-    expect(m.sent()).toMatchObject({ url: `https://site.test/m/${B}`, title: "Four Tales" });
-    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/m/${B}.png` });
+    expect(m.sent()).toMatchObject({ url: `https://site.test/m/${B}?part=${PART}`, title: "Four Tales" });
+    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/m/${B}.png?part=${PART}` });
   });
 
   it("on page 1 there is no choice: both would be the same link", async () => {
     const m = await opened({ book: book(), page: 1 });
-    expect([m.choices().length, m.sent()!.url]).toEqual([0, `https://site.test/m/${B}`]);
+    expect([m.choices().length, m.sent()!.url]).toEqual([0, `https://site.test/m/${B}?part=${PART}`]);
+  });
+
+  it("where no part is known the link names none", async () => {
+    const m = await opened({ book: book(), part: null });
+    expect([m.sent()!.url, m.preview().src]).toEqual([`https://site.test/m/${B}`, `${API_URL}/cards/m/${B}.png`]);
   });
 });
 
@@ -181,12 +189,20 @@ describe("a private manga of one's own", () => {
   it("has no link before somebody makes one: opening the menu only asks", async () => {
     const m = await opened({ page: 3 });
     expect(server.asked).toEqual([`book ${B}`]);
-    expect(m.words()).toContain("This manga is private. Only people with this link can read it. It never shows in the feed.");
-    expect(m.words()).toContain("There is no link yet, so nobody else can open it.");
+    expect(m.words()).toContain("This manga is private. Only you, the site owner and people with this link can read it. It never shows in the feed.");
+    expect(m.words()).toContain("There is no link yet, so only you and the site owner can open it.");
     expect(m.words()).not.toContain("Public");
     expect([m.sent(), m.choices().length]).toEqual([undefined, 0]);
     // the picture place shows the manga's own first page: no picture is made for a link that is not there
-    expect(m.preview()).toMatchObject({ src: null, instead: { edition: "e1", page: 1 } });
+    expect(m.preview()).toMatchObject({ src: null, instead: [PART, "e1"], page: 1 });
+  });
+
+  it("of the site owner's own nobody else is named: there is none", async () => {
+    me.role = "owner";
+    const m = await opened();
+    expect(m.words()).toContain("This manga is private. Only you and people with this link can read it. It never shows in the feed.");
+    expect(m.words()).toContain("There is no link yet, so only you can open it.");
+    expect(m.words()).not.toContain("site owner");
   });
 
   it("the press makes it, and the page behind is told", async () => {
@@ -195,8 +211,8 @@ describe("a private manga of one's own", () => {
     expect(m.button("Making the link")!.loading).toBe(true);
     await m.settle();
     expect(server.asked).toEqual([`book ${B}`, `link ${B} on`]);
-    expect(m.sent()).toMatchObject({ url: `https://site.test/s/${NEW_LINK}`, title: "Four Tales" });
-    expect(m.preview().src).toBe(`${API_URL}/cards/s/the-card.png`);
+    expect(m.sent()).toMatchObject({ url: `https://site.test/s/${NEW_LINK}?part=${PART}`, title: "Four Tales" });
+    expect(m.preview()).toMatchObject({ src: `${API_URL}/cards/s/the-card.png?part=${PART}`, instead: undefined });
     expect([m.told(), m.focused.at(-1), m.onChange.mock.calls.length]).toEqual(["The secret link is ready.", '[data-share="copy"]', 1]);
   });
 
@@ -215,15 +231,15 @@ describe("a private manga of one's own", () => {
     expect([m.sent(), m.preview().src]).toEqual([undefined, undefined]);
     await m.settle();
     expect(server.asked).toEqual([`book ${B}`, `whose ${LINK}`]);
-    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}`);
-    expect(m.preview().src).toBe(`${API_URL}/cards/s/the-card.png`);
+    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}?part=${PART}`);
+    expect(m.preview().src).toBe(`${API_URL}/cards/s/the-card.png?part=${PART}`);
   });
 
   it("the picture can't be named: the link works all the same", async () => {
     server.link = LINK;
     server.next.whose = [{ error: no(503) }];
     const m = await opened();
-    expect([m.sent()!.url, m.preview().src]).toEqual([`https://site.test/s/${LINK}`, null]);
+    expect([m.sent()!.url, m.preview().src, m.preview().instead]).toEqual([`https://site.test/s/${LINK}?part=${PART}`, null, undefined]);
   });
 
   it("a link that was turned off a moment ago in another tab is not shown as a good one", async () => {
@@ -279,7 +295,7 @@ describe("turning the link off", () => {
     expect([server.asked, m.sent(), m.told(), m.focused.at(-1), m.onChange.mock.calls.length]).toEqual([[`link ${B} off`], undefined, "The link is off.", '[data-share="make"]', 1]);
     await m.press("Make a secret link");
     await m.settle();
-    expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}`);
+    expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}?part=${PART}`);
   });
 
   it("what breaks belongs to the button that breaks it, for a screen reader", async () => {
@@ -357,7 +373,7 @@ describe("an answer that is refused, late or lost: what is true is asked for, an
     expect([m.sent(), m.alert(), !!m.button("Make a secret link")]).toEqual([undefined, "Making the link did not work. Try again.", true]);
     await m.press("Make a secret link");
     await m.settle();
-    expect([m.sent()!.url, m.alert()]).toEqual([`https://site.test/s/${NEW_LINK}`, ""]);
+    expect([m.sent()!.url, m.alert()]).toEqual([`https://site.test/s/${NEW_LINK}?part=${PART}`, ""]);
   });
 
   it("Make, done but lost: the link is there", async () => {
@@ -365,7 +381,7 @@ describe("an answer that is refused, late or lost: what is true is asked for, an
     server.next.link = [{ error: no(0), did: true }];
     await m.press("Make a secret link");
     await m.settle();
-    expect([m.sent()!.url, m.alert(), m.told()]).toEqual([`https://site.test/s/${NEW_LINK}`, "", "The secret link is ready."]);
+    expect([m.sent()!.url, m.alert(), m.told()]).toEqual([`https://site.test/s/${NEW_LINK}?part=${PART}`, "", "The secret link is ready."]);
   });
 
   it("Turn off, refused or lost: the link is still on and says so", async () => {
@@ -375,7 +391,7 @@ describe("an answer that is refused, late or lost: what is true is asked for, an
     await m.press("Turn off this link");
     await m.press("Turn it off");
     await m.settle();
-    expect([m.sent()!.url, m.alert(), !!m.button("Turn off this link")]).toEqual([`https://site.test/s/${LINK}`, "The link is still on. Try again.", true]);
+    expect([m.sent()!.url, m.alert(), !!m.button("Turn off this link")]).toEqual([`https://site.test/s/${LINK}?part=${PART}`, "The link is still on. Try again.", true]);
   });
 
   it("Turn off, done but lost: the dead link is gone", async () => {
@@ -425,7 +441,7 @@ describe("the manga is not what the page behind took it for", () => {
   it("made public in another tab: its normal link, at the opening and at the press", async () => {
     server.book.visibility = "public";
     const m = await opened({ page: 3 });
-    expect([m.sent()!.url, m.words().includes("Public: it also shows in the feed.")]).toEqual([`https://site.test/m/${B}/3`, true]);
+    expect([m.sent()!.url, m.words().includes("Public: it also shows in the feed.")]).toEqual([`https://site.test/m/${B}/3?part=${PART}`, true]);
     expect(m.onChange).toHaveBeenCalledTimes(1);
 
     server.book.visibility = "private";
@@ -434,7 +450,7 @@ describe("the manga is not what the page behind took it for", () => {
     server.next.link = [{ error: no(409) }];
     await other.press("Make a secret link");
     await other.settle();
-    expect(other.sent()!.url).toBe(`https://site.test/m/${B}`);
+    expect(other.sent()!.url).toBe(`https://site.test/m/${B}?part=${PART}`);
   });
 
   it("removed in another tab: it says so, and has no link", async () => {
@@ -501,7 +517,7 @@ describe("the title that is handed out is the one that others read", () => {
     const [whatsapp, x, telegram, email] = s.all("a").map((a) => Object.fromEntries(new URL(a.props.href as string).searchParams));
     return { whatsapp, x, telegram, email, more: shared[0], everything: decodeURIComponent(JSON.stringify([s.all("a").map((a) => a.props), shared, m.preview()])) };
   };
-  const PUBLIC_URL = `https://site.test/m/${B}/3`;
+  const PUBLIC_URL = `https://site.test/m/${B}/3?part=${PART}`;
 
   it("the maker's manga with the name of a file: Untitled book, in the preview and on each way", async () => {
     const m = await opened({ book: book({ title: FILE, can_edit: true, title_for_others: "Untitled book" }), page: 3 });
@@ -522,7 +538,7 @@ describe("the title that is handed out is the one that others read", () => {
     server.link = LINK;
     const m = await opened({ book: book({ title: FILE, can_edit: true, title_for_others: "Untitled book", visibility: "private" }) });
     const sent = await ways(m);
-    expect([sent.whatsapp, sent.email.subject, m.preview().title]).toEqual([{ text: `Untitled book\nhttps://site.test/s/${LINK}` }, "Untitled book", "Untitled book"]);
+    expect([sent.whatsapp, sent.email.subject, m.preview().title]).toEqual([{ text: `Untitled book\nhttps://site.test/s/${LINK}?part=${PART}` }, "Untitled book", "Untitled book"]);
     expect(sent.everything).not.toContain(FILE);
   });
 
@@ -550,14 +566,14 @@ describe("the page behind has news while the menu is open", () => {
 
   it("it is private now: the normal link and the word Public are gone at once, and the server is asked", async () => {
     const m = await opened({ book: book(), page: 3 });
-    expect(m.sent()!.url).toBe(`https://site.test/m/${B}/3`);
+    expect(m.sent()!.url).toBe(`https://site.test/m/${B}/3?part=${PART}`);
     server.link = LINK;
     const come = later();
     m.live({ visibility: "private" });
     expect([m.sent(), m.words().includes(PUBLIC_WORDS), m.choices().length, server.asked]).toEqual([undefined, false, 0, [`book ${B}`]]);
     come();
     await m.settle();
-    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}`);
+    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}?part=${PART}`);
     expect(m.onChange).not.toHaveBeenCalled(); // the page knew it first
   });
 
@@ -583,13 +599,13 @@ describe("the page behind has news while the menu is open", () => {
     const m = await opened({ book: book({ turning: "private" }) });
     m.live({ turning: undefined });
     await m.settle();
-    expect([server.asked, m.sent()!.url, m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], `https://site.test/m/${B}`, true]);
+    expect([server.asked, m.sent()!.url, m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], `https://site.test/m/${B}?part=${PART}`, true]);
   });
 
   it("the other way round, from private to public: the secret link goes, and the server is asked", async () => {
     server.link = LINK;
     const m = await opened();
-    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}`);
+    expect(m.sent()!.url).toBe(`https://site.test/s/${LINK}?part=${PART}`);
     m.live({ turning: "public" });
     expect([m.sent(), m.words().includes(PUBLIC_WORDS)]).toEqual([undefined, false]);
     server.book.visibility = "public";
@@ -597,7 +613,7 @@ describe("the page behind has news while the menu is open", () => {
     m.live({ visibility: "public", turning: undefined });
     expect(m.sent()).toBeUndefined();
     await m.settle();
-    expect([server.asked, m.sent()!.url, m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], `https://site.test/m/${B}`, true]);
+    expect([server.asked, m.sent()!.url, m.words().includes(PUBLIC_WORDS)]).toEqual([[`book ${B}`], `https://site.test/m/${B}?part=${PART}`, true]);
   });
 
   it("what the menu found itself and the page only repeats is not asked for again", async () => {
@@ -606,7 +622,7 @@ describe("the page behind has news while the menu is open", () => {
     expect([server.asked.length, m.onChange.mock.calls.length]).toEqual([1, 1]);
     m.live({ visibility: "public" });
     await m.settle();
-    expect([server.asked.length, m.onChange.mock.calls.length, m.sent()!.url]).toEqual([1, 1, `https://site.test/m/${B}`]);
+    expect([server.asked.length, m.onChange.mock.calls.length, m.sent()!.url]).toEqual([1, 1, `https://site.test/m/${B}?part=${PART}`]);
   });
 
   it("an answer from before the switch comes after it: it counts no more", async () => {
@@ -644,8 +660,8 @@ describe("back in this window", () => {
     const draws = m.history(Preview).length;
     await m.comeBack();
     expect(server.asked).toEqual([`book ${B}`]);
-    expect(m.history(Preview).slice(draws).every((p) => p.src === `${API_URL}/cards/s/the-card.png`)).toBe(true);
-    expect([m.sent()!.url, m.onChange.mock.calls.length]).toEqual([`https://site.test/s/${LINK}`, 0]);
+    expect(m.history(Preview).slice(draws).every((p) => p.src === `${API_URL}/cards/s/the-card.png?part=${PART}`)).toBe(true);
+    expect([m.sent()!.url, m.onChange.mock.calls.length]).toEqual([`https://site.test/s/${LINK}?part=${PART}`, 0]);
   });
 
   it("nobody answers: what was read last stands", async () => {
@@ -653,7 +669,7 @@ describe("back in this window", () => {
     const m = await opened();
     server.next.book = [{ error: no(0) }];
     await m.comeBack();
-    expect([m.sent()!.url, m.alert()]).toEqual([`https://site.test/s/${LINK}`, ""]);
+    expect([m.sent()!.url, m.alert()]).toEqual([`https://site.test/s/${LINK}?part=${PART}`, ""]);
   });
 
   it("one's own public manga was made private in another one: the normal link is gone", async () => {
@@ -680,11 +696,11 @@ describe("back in this window", () => {
     await m.settle();
     await m.press("Make a secret link");
     await m.settle();
-    expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}`);
+    expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}?part=${PART}`);
     server.link = null; // what the look from before the presses has to say
     come();
     await m.settle();
-    expect([m.sent()?.url, m.button("Make a secret link"), m.told()]).toEqual([`https://site.test/s/${NEW_LINK}`, undefined, "The secret link is ready."]);
+    expect([m.sent()?.url, m.button("Make a secret link"), m.told()]).toEqual([`https://site.test/s/${NEW_LINK}?part=${PART}`, undefined, "The secret link is ready."]);
   });
 });
 
@@ -815,13 +831,15 @@ describe("copying and sending", () => {
 });
 
 describe("the picture", () => {
-  const show = (over: Partial<Parameters<typeof Preview>[0]> = {}) => stage(Preview, { src: "https://api.test/cards/m/x/3.png", instead: { edition: "e1", page: 3 }, title: "Four Tales", page: 3, line: "Made by @writer", ...over });
+  const SRC = `https://api.test/cards/m/x/3.png?part=${PART}`;
+  const show = (over: Partial<Parameters<typeof Preview>[0]> = {}) => stage(Preview, { src: SRC, title: "Four Tales", page: 3, line: "Made by @writer", ...over });
+  const says = (s: ReturnType<typeof show>) => s.all("p").map(wordsOf).filter((words) => /picture/.test(words)).map((words) => words.trim());
 
   it("stands in its place when it is there, beside the words that a chat shows", () => {
     const s = show();
     const img = s.all("img")[0].props;
-    expect([img.src, img.width, img.height, img.alt]).toEqual(["https://api.test/cards/m/x/3.png", 1200, 630, ""]);
-    expect([s.all("figure")[0].props["aria-label"], wordsOf(s.all("figcaption")[0]).replace(/\s+/g, " ").trim()]).toEqual(["How the link looks in a chat", "Four Tales , page 3 Made by @writer site.test"]);
+    expect([img.src, img.width, img.height, img.alt]).toEqual([SRC, 1200, 630, ""]);
+    expect([s.all("figure")[0].props["aria-label"], wordsOf(s.all("figcaption")[0]).replace(/\s+/g, " ").trim(), says(s)]).toEqual(["How the link looks in a chat", "Four Tales , page 3 Made by @writer site.test", []]);
   });
 
   it("without a title when nobody has said which one others read: not even its page number stands there", () => {
@@ -829,26 +847,37 @@ describe("the picture", () => {
     expect(words).toBe("Made by @writer site.test");
   });
 
-  it("never a broken picture: when it does not come the page itself is shown", async () => {
+  it("refused: no other picture stands there for it, for the chat gets none either, and that is said", async () => {
     const s = show();
     (s.all("img")[0].props.onError as () => void)();
     s.draw();
     await s.settle();
-    expect([s.all("img").length, server.asked, s.props(SvgPage)?.svg]).toEqual([0, ["page e1 3"], "<svg/>"]);
+    expect([s.all("img").length, s.all(SvgPage).length, server.asked, says(s)]).toEqual([0, 0, [], ["The chat may show no picture now."]]);
   });
 
-  it("or nothing, when that is not to be had either", async () => {
-    server.next.page = [{ error: no(404) }];
+  it("the same when nobody can say which it is", async () => {
     const s = show({ src: null });
     await s.settle();
-    expect([s.all("img").length, s.all(SvgPage).length]).toEqual([0, 0]);
-    const none = show({ src: null, instead: null });
-    await none.settle();
-    expect([server.asked, none.all(SvgPage).length]).toEqual([["page e1 3"], 0]);
+    expect([s.all("img").length, s.all(SvgPage).length, server.asked, says(s)]).toEqual([0, 0, [], ["The chat may show no picture now."]]);
   });
 
-  it("while nobody knows which it is, nothing else is loaded", () => {
+  it("where there is no link yet the first page of the manga stands there: of the part on the page, else of the one that the feed has", async () => {
+    for (const [undrawn, art, asked] of [[[], PART, [`page ${PART} 1`]], [[PART], "e1", [`page ${PART} 1`, "page e1 1"]], [[PART, "e1"], undefined, [`page ${PART} 1`, "page e1 1"]]] as const) {
+      Object.assign(server, { undrawn, asked: [] });
+      const s = show({ src: null, instead: [PART, "e1"], page: 1 });
+      await s.settle();
+      expect([server.asked, s.props(SvgPage)?.svg, s.all("img").length, says(s)]).toEqual([asked, art && `<svg id="${art}"/>`, 0, []]);
+    }
+    server.undrawn = [];
+    server.asked = [];
+    server.next.page = [{ error: no(404) }];
+    const s = show({ src: null, instead: [PART, "e1"], page: 1 });
+    await s.settle();
+    expect(s.props(SvgPage)?.svg).toBe('<svg id="e1"/>');
+  });
+
+  it("while nobody knows which it is, nothing else is loaded or said", () => {
     const s = show({ src: undefined });
-    expect([s.all("img").length, server.asked]).toEqual([0, []]);
+    expect([s.all("img").length, server.asked, says(s)]).toEqual([0, [], []]);
   });
 });

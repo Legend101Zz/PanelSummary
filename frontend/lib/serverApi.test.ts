@@ -36,7 +36,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-const found = (page: number) => ({ book: { id: B, title: "Four Tales", author: "Andersen", maker: "writer" }, page });
+const found = (page: number, part: string | null = null) => ({ book: { id: B, title: "Four Tales", author: "Andersen", maker: "writer" }, page, part });
 
 describe("what the web server asks about a public manga", () => {
   it("the manga alone needs one question", async () => {
@@ -119,9 +119,70 @@ describe("what the web server asks about a public manga", () => {
   });
 });
 
+describe("the part that the address names", () => {
+  const PART = "76543210fedcba9876543210";
+  const drawn = (...numbers: number[]) => ({ id: PART, book_id: B, pages: [1, 2, 3, 4, 5].map((n) => ({ page_number: n, status: numbers.includes(n) ? "accepted" : "failed" })) });
+  beforeEach(() => void (says[`/editions/${PART}`] = { body: drawn(1, 2, 5) }));
+
+  it("is the one that is told, and the page is one of its own", async () => {
+    expect(await publicManga(B, 1, PART)).toEqual(found(1, PART));
+    expect(paths().sort()).toEqual([`/books/${B}`, `/editions/${PART}`].sort());
+    expect(await publicManga(B, 2, PART)).toEqual(found(2, PART));
+    expect(await publicManga(B, 5, PART)).toEqual(found(5, PART));
+  });
+
+  it("a page that it does not have is its page 1, also when the one in the feed has it", async () => {
+    for (const page of [3, 4, 99]) expect(await publicManga(B, page, PART), String(page)).toEqual(found(1, PART));
+    expect(await publicManga(B, 3)).toEqual(found(3));
+  });
+
+  it("another book's, one that this visitor may not read and one without its first page are as none", async () => {
+    for (const [what, say] of [
+      ["another book's", { body: { ...drawn(1, 2, 3, 4, 5), book_id: "f".repeat(24) } }],
+      ["of no book", { body: { ...drawn(1, 2, 3, 4, 5), book_id: undefined } }],
+      ["private or unknown", { status: 404 }],
+      ["page 1 is not drawn", { body: drawn(2, 3) }],
+      ["no page at all", { body: { ...drawn(), pages: [] } }],
+    ] as [string, Say][]) {
+      says[`/editions/${PART}`] = say;
+      expect([await publicManga(B, 1, PART), await publicManga(B, 3, PART), await publicManga(B, 5, PART)], what).toEqual([found(1), found(3), found(1)]);
+    }
+  });
+
+  it("opens no manga: one that is closed is gone, with its own part and with a part that everybody may read", async () => {
+    says[`/books/${B}`] = { status: 404 };
+    for (const book_id of [B, "f".repeat(24)]) {
+      says[`/editions/${PART}`] = { body: { ...drawn(1, 2), book_id } };
+      for (const page of [1, 2, 3]) expect(await publicManga(B, page, PART)).toBe("gone");
+      expect(await linkedManga(LINK, PART)).toBe("gone");
+    }
+    says["/links/me"] = { status: 404 };
+    asked = [];
+    expect(await linkedManga(LINK, PART)).toBe("gone");
+    expect(paths()).toEqual(["/links/me"]);
+  });
+
+  it("nobody can say: then nothing is said of the manga either, in the same 2 seconds", async () => {
+    says[`/editions/${PART}`] = { status: 503 };
+    expect(await publicManga(B, 1, PART)).toBe("lost");
+    says[`/editions/${PART}`] = new Promise<never>(() => {});
+    const from = Date.now();
+    expect(await publicManga(B, 1, PART)).toBe("lost");
+    expect(Date.now() - from).toBeLessThan(2300);
+  });
+
+  it("of a secret link is asked for with the link in the header", async () => {
+    expect(await linkedManga(LINK, PART)).toMatchObject({ book: { card: "c4rd" }, page: 1, part: PART });
+    expect(paths().sort()).toEqual([`/books/${B}`, `/editions/${PART}`, "/links/me"].sort());
+    for (const [url, { headers }] of asked) expect([url.includes(LINK), headers]).toEqual([false, { "X-Share-Link": LINK }]);
+    says[`/editions/${PART}`] = { body: { ...drawn(1), book_id: "f".repeat(24) } };
+    expect(await linkedManga(LINK, PART)).toMatchObject({ page: 1, part: null });
+  });
+});
+
 describe("what the web server asks about a secret link", () => {
   it("whose it is, then the book: the link in the header and in no address", async () => {
-    expect(await linkedManga(LINK)).toEqual({ book: { id: B, title: "Four Tales", author: "Andersen", maker: "writer", card: "c4rd" }, page: 1 });
+    expect(await linkedManga(LINK)).toEqual({ book: { id: B, title: "Four Tales", author: "Andersen", maker: "writer", card: "c4rd" }, page: 1, part: null });
     expect(paths()).toEqual(["/links/me", `/books/${B}`]);
     for (const [url, { signal: _, ...init }] of asked) {
       expect(url).not.toContain(LINK);
