@@ -200,7 +200,7 @@ The share menu is not in these numbers: 5.4 kB more, loaded when somebody goes f
 | One that is kept | 2 to 5 ms |
 
 - **Better.** A manga can be sent to somebody who has no account. A private manga by its normal address answers a stranger like one that does not exist, to the byte.
-- **The same.** The pages of the manga, their cost, and what the reader does without a link.
+- **The same.** The pages of the manga and what they cost.
 - **Worse.** The Share button adds 2.0 to 2.4 kB to each page that has one. (On the shelf, the book page and the reader other changes of this step took more away.)
   The server draws pictures now: one at a time, with up to 0.6 GB of memory while it does, and it keeps up to 200 MB of them.
 - **Not measured.** What the real chat apps show, and the time on the live server: both are steps of
