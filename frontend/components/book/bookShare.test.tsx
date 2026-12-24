@@ -188,6 +188,25 @@ describe("the words beside Keep private, when there is a secret link", () => {
     expect(line({ visibility: "private", hasLink: false })).toBe(KEEP_PRIVATE.on);
   });
 
+  it("while nobody has said whether there is one, no word about who can read it", () => {
+    for (const role of ["member", "owner"] as const) expect(line({ visibility: "private", hasLink: undefined }, role)).toBe("Private. It does not show in the feed.");
+    expect(line({ hasLink: undefined })).toBe(KEEP_PRIVATE.off);
+    Object.assign(FEATURES, { share: false }); // no link opens anything
+    expect(line({ visibility: "private", hasLink: undefined })).toBe(KEEP_PRIVATE.on);
+  });
+
+  it("the look after the menu made one fails: nothing is said that may not be true any more", async () => {
+    const s = await open(book({ visibility: "private", hasLink: false }), edition("complete", ["accepted"]));
+    server.book = Promise.reject(new Error("no line"));
+    s.share()!.onChange!();
+    await s.settle();
+    expect(keepOf(s).book.hasLink).toBeUndefined();
+    server.book = book({ visibility: "private", hasLink: true });
+    s.share()!.onChange!();
+    await s.settle();
+    expect(keepOf(s).book.hasLink).toBe(true);
+  });
+
   it("public again, with a link from before: the switch ends it, and that is said before the press", () => {
     expect(line({ hasLink: true })).toBe("Public, anyone can read it. Keep private also ends its secret link.");
     expect(line({ hasLink: false })).toBe(KEEP_PRIVATE.off);

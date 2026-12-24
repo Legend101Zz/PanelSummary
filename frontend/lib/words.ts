@@ -1295,6 +1295,8 @@ export const KEEP_PRIVATE = {
   /** `on`, when the site owner looks at a member's book: the server lets only its maker make it public (backend/app/api/library.py), so there is no switch.
    * Nor does it tell them whether there is a secret link, so the line has to be true with and without one. */
   onMembersBook: "Private, only the person who made it, you and people with a secret link, if there is one, can see it. Only its maker can make it public again.",
+  /** `on` and `onSiteOwner`, while nobody has said whether there is a secret link. */
+  onUnknown: "Private. It does not show in the feed.",
   /** `on` and `onSiteOwner`, with a secret link that is on. */
   onLink: "Private, only you, the site owner and people with the link can read it",
   onSiteOwnerLink: "Private, only you and people with the link can read it.",
