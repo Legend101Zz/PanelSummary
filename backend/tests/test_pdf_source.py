@@ -367,6 +367,33 @@ def test_with_no_author_in_the_data_the_line_under_the_title_counts_if_it_can_be
     assert _first_page(tmp_path, {}, "The Old Mill", line, "Max Sample") == ("", author)
 
 
+@pytest.mark.parametrize("lines, told", [
+    (["## The", "# Old Mill", "## A Tale"], ("Old Mill", "")),
+    (["# The", "# Old Mill", "## A Tale", "Jane Example"], ("The Old Mill", "Jane Example")),
+    (["## Sample Press", "Milltown", "# The Old Mill", "Jane Example"], ("The Old Mill", "Jane Example")),
+    (["## Volume 1", "# The Old Mill"], ("The Old Mill", "")),
+    (["# The Old Mill", "## A Tale", "# The River"], ("The Old Mill", "")),  # the first of two that are as large
+    (["## The Old Mill", "# O"], ("The Old Mill", "")),  # the large letter with which a text begins
+    (["# jane@example.test", "## The Old Mill"], ("The Old Mill", "")),
+    (["# arXiv:1401.0000v1 [cs.XX] 1 Jan 2014", "## The Old Mill"], ("The Old Mill", "")),  # on the margin of many papers
+])  # fmt: skip
+def test_the_title_is_the_heading_in_the_largest_letters_and_the_author_stands_under_it(tmp_path, lines, told):
+    assert _first_page(tmp_path, {}, *lines) == told
+
+
+def test_a_line_under_another_heading_is_no_author(tmp_path):
+    text = "The mill stood by the river and the river ran to the town"
+    for last in ("Max Sample", "Continued on the next page"):
+        assert _first_page(tmp_path, {}, "# Medical report", text, "## Findings", text, last) == ("Medical report", "")
+        assert _first_page(tmp_path, {}, "# Medical report", text, last) == ("Medical report", last)  # as before
+
+
+@pytest.mark.parametrize("title", ["20000 Rivers Under the Mill", "Minutes of 2024-03-12", "Protokoll 12.03.2024", "The Old Mill, Vol. 1 (1901-1910)"])
+def test_a_title_that_both_the_data_and_a_page_have_may_have_a_long_number(tmp_path, title):
+    assert _first_page(tmp_path, {"title": title}, f"# {title}") == (title, "")
+    assert _first_page(tmp_path, {"title": title}, "# The River", title) == (title, "")
+
+
 @pytest.mark.parametrize("title", ["The Great War 1914-1918", "2001: A Tale", "20 000 Rivers", "The Old Mill, 1901"])
 def test_a_title_may_have_a_year_or_a_number(tmp_path, title):
     assert _first_page(tmp_path, {}, f"# {title}") == (title, "")
@@ -414,6 +441,7 @@ def test_a_title_and_an_author_that_stand_on_a_page_count(tmp_path):
     ("Van Example", ["Ludwig van Example"]),
     ("Ludwig van Example", ["by Ludwig van Example"]),
     ("Rose", ["by Rose"]),
+    ("J.R.R.Example", ["J. R. R. Example"]),
     ("Jane Example1, Max Sample2", ["Jane Example1, Max Sample2"]),
     ("sam.machine", ["by sam.machine"]),
     ("Saint-Example", ["SAINT-EXAMPLE"]),
@@ -452,6 +480,7 @@ def test_an_author_may_be_spelled_another_way_on_the_page(tmp_path, hidden, line
     ("sam_machine", ["Sam Machine"]),
     ("sammachine", ["Sam Machine", "Sam", "Machine"]),
     ("Sam_Machine", ["Sam Machine"]),
+    ("s.machine", ["S. Machine"]),
     ("jane@example.test", ["jane@example.test"]),
 ])  # fmt: skip
 def test_what_only_looks_like_the_hidden_author_does_not_count(tmp_path, hidden, lines):
@@ -471,6 +500,8 @@ def test_a_name_of_one_word_must_be_a_line_of_its_own(tmp_path):
     ("\u5c71\u7530\u592a\u90ce", "\u5c71\u7530 \u592a\u90ce \u8457", True),  # Japanese
     ("\ud64d\uae38\ub3d9", "\ud64d\uae38\ub3d9 \uc9c0\uc74c", True),  # Korean
     ("\u5f20\u4e09", "\u6cb3\u8fb9\u7684\u5f20\u4e09\u6765\u5230\u4e86\u78e8\u574a", False),  # in the middle of a text
+    ("\u68ee", "\u68ee\u306e\u4e2d\u3067", False),  # one letter, a name and a word: "in the wood"
+    ("\u68ee", "\u68ee", True),
     ("I\u015f\u0131k Yolu", "I\u015eIK YOLU", True),  # Turkish capitals
     ("\u0130pek Yolu", "\u0130PEK YOLU", True),
     ("Jane Stra\u00dfe", "JANE STRASSE", True),
@@ -541,6 +572,8 @@ def test_a_title_counts_up_to_its_colon_when_only_that_part_stands(tmp_path, hid
     ("10:30 to the Mill", ["A Note", "10"]),
     ("Microsoft Word - quarrel", ["A Note", "Microsoft Word"]),
     ("C:\\letters\\quarrel", ["A Note", "C"]),
+    ("A. Baker - Letter", ["A Note", "she was the child of a baker"]),
+    ("I. Will: A Letter", ["A Note", "and so I will"]),
 ])  # fmt: skip
 def test_a_part_of_a_title_has_to_stand_by_the_same_rule(tmp_path, hidden, lines):
     assert _title(tmp_path, hidden, lines) == ""
@@ -558,6 +591,7 @@ def _section_names(tmp_path, outline: list[str], lines: list[str] = (), **where)
     "quarrel.pdf page 3 of 5", "quarrel.pdf Seite 3", "quarrel.docx - Google Docs", "quarrel.docx [Compatibility Mode]", "quarrel.xlsx - Sheet1",
     "quarrel.pdf - page iii", "quarrel (1).pdf", "quarrel_.pdf_old", "Users\\sam\\quarrel", "quarrel.hwp", "quarrel.vsdx", "quarrel.dwg", "quarrel.pub",
     "quarrel.xml", "quarrel.xlsb", "quarrel.dotx", "quarrel.wps", "quarrel.eml", "quarrel.msg", "quarrel.zip", "quarrel.ai",
+    "quarrel.pages - page 3", "quarrel.key (2)",
 ])  # fmt: skip
 def test_a_section_is_not_named_after_a_file_that_no_page_shows(tmp_path, hidden):
     """The outline of a PDF that was joined from others has the names of their files. Only the name goes: the section stays."""
@@ -571,7 +605,7 @@ def test_a_section_is_not_named_after_a_file_that_no_page_shows(tmp_path, hidden
 
 @pytest.mark.parametrize("name", [
     "Chapter 1.1", "The .txt file", "www.example.test", "Node.js", "Drive C: and the others", "Either/Or", "Microsoft Word", "The pages", "1.", "Mr. Pages",
-    "1. Key Words", "org.example.date", "The text.Then more", "Notes.Textual",
+    "1. Key Words", "org.example.date", "The text.Then more", "Notes.Textual", "The \\alpha decay", "Vol. 2.Key ideas", "example.ai and others",
 ])  # fmt: skip
 def test_a_section_keeps_a_name_that_is_not_that_of_a_file(tmp_path, name):
     """Whether its page shows it or not: many outlines name a chapter in other words than the page."""

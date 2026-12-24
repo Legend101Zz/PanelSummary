@@ -3,10 +3,11 @@
 The data of a PDF can name the computer's user as its author and a file as its title, and no page shows that. So:
 
 - A name from the data counts only when one of the first pages shows it (``_shown``): there a book names itself.
-- Else the title is the first heading of page 1, or none. Then the book goes by the name of its file, which only its maker sees.
+- Else the title is the heading of page 1 in the largest letters, or none. Then the book goes by the name of its file, which only
+  its maker sees.
 - Else the author is who page 1 calls so ("by Jane Example"), or none. Any other line of page 1 can be an address, or the person
-  that a letter is about. Only when the data names no author at all, the line under the title counts.
-- An address, a telephone number and the like are no name, wherever they stand (``_may_be_a_name``, ``_may_be_the_author``).
+  that a letter is about. Only when the data names no author at all, the line under that heading counts.
+- An address, a telephone number and the like are no name (``_may_be_a_name``, ``_may_be_the_author``).
 """
 
 from __future__ import annotations
@@ -24,15 +25,17 @@ _CJK = "\u3005-\u30ff\u3400-\u9fff\uac00-\ud7a3"  # Chinese, Japanese and Korean
 _SUBTITLE = re.compile(r"\s*:|\s+[-\u2013]\s+")
 _BY = re.compile(r"^(?i:by)\s+(?=[^a-z\s])")
 # An "@", a post code, a telephone number; not "1914-1918".
-_ADDRESS = re.compile(r"@|\d{5}|(?<!\d)(?!\d{4}\W{1,3}\d{4}(?!\d))\d(?:[ ()./-]*\d){6}")
-_LOGIN = re.compile(r"_|^\S*\w[^\w\s]+\w\S*$")  # "sam_machine", "sam.machine"
-# How a path begins, and what a program calls the file that it prints. A file's ending counts anywhere: "a.pdf - page 3".
+_ADDRESS = re.compile(r"@|\d{5}|(?<!\d)(?!\d{4} ?[-\u2013/] ?\d{4}(?!\d))\d(?:[ ()./-]*\d){6}")
+_LOGIN = re.compile(r"_|^(?!(?:[A-Z]\.)+[A-Z])\S*\w[^\w\s]+\w\S*$")  # "sam_machine", "sam.machine", not "J.R.Example"
+# How a path begins, and what a program calls the file that it prints. A file's ending counts anywhere: "a.pdf - page 3". One that
+# is a word as well does not count before another word: "Vol. 2.Key ideas".
 _PATH = re.compile(
     r"\(?(?:file:|[a-z]:[\\/]|\\|~?/\S|microsoft (?:office )?(?:word|excel|powerpoint|publisher|visio) [-\u2013\u2014] )", re.IGNORECASE
 )
 _ENDING = re.compile(
-    r"[\w)\]-]\.(?:pdf|docx?|docm|dotx?|odt|ods|odp|rtf|txt|md|tex|dvi|wpd|wps|hwp|pages|numbers|key|pptx?|ppsx?|xls[xmb]?|csv|xml|html?"
-    r"|e?ps|xps|ai|indd|idml|qxd|pub|vsdx?|dwg|epub|mobi|jpe?g|png|gif|tiff?|bmp|heic|webp|svg|psd|eml|msg|zip)(?![^\W\d_])",
+    r"[\w)\]-]\.(?:(?:ai|key|numbers|pages|pub)(?!\s*[^\W\d_])"
+    r"|(?:pdf|docx?|docm|dotx?|odt|ods|odp|rtf|txt|md|tex|dvi|wpd|wps|hwp|pptx?|ppsx?|xls[xmb]?|csv|xml|html?|e?ps|xps"
+    r"|indd|idml|qxd|vsdx?|dwg|epub|mobi|jpe?g|png|gif|tiff?|bmp|heic|webp|svg|psd|eml|msg|zip)(?![^\W\d_]))",
     re.IGNORECASE,
 )
 
@@ -67,7 +70,7 @@ def _shown(name: str, pages: list[Page], *, person: bool = False) -> bool:
     a gap between two words ("Tim E." is not in "time"), if they are not two initials ("J. R.", "JR").
 
     One word, or initials only, prove little in the middle of a text ("Rose", "A. S."). They have to be a line of their own, or
-    stand behind "by". In Chinese, Japanese and Korean a few letters beside the name may tell its role.
+    stand behind "by". In Chinese, Japanese and Korean a few letters beside a name of two or more may tell its role.
 
     A ``person`` has capitals on the page as well, at least in the longest word: "A. Baker" is not "a baker"."""
     words = _bare(name).split()
@@ -80,7 +83,7 @@ def _shown(name: str, pages: list[Page], *, person: bool = False) -> bool:
         pattern += gap + "(" + r"\v?".join(letters) + "|" + r"\s".join(letters) + ")"
     if len(words) > 1 and any(len(word) > 1 for word in words):
         pattern = rf"(?<!\S){pattern}(?![^\s'])"
-    elif re.fullmatch(f"[{_CJK}]+", "".join(words)):
+    elif re.fullmatch(f"[{_CJK}]{{2,}}", "".join(words)):
         pattern = rf"^(?:.{{0,4}}{pattern}|{pattern}.{{0,4}})$"
     else:
         pattern = rf"^(?:by )?{pattern}$"
@@ -99,7 +102,7 @@ def is_shown(name: str, page: Page) -> bool:
 
 
 def is_a_file(name: str) -> bool:
-    return bool(_PATH.match(name) or "\\" in name or _ENDING.search(name))
+    return bool(_PATH.match(name) or re.search(r"\w\\\w", name) or _ENDING.search(name))
 
 
 def _may_be_a_name(text: str) -> bool:
@@ -111,19 +114,36 @@ def _may_be_the_author(text: str) -> bool:
     return not _ADDRESS.search(text) and not re.search(r"[\d:]|,$", re.sub(r"\([^()]*\)|\[[^][]*\]", "", text).strip())
 
 
+def _is_short(paragraph: str) -> bool:
+    return len(paragraph.split()) <= 8
+
+
+def _heading(page_one: list[tuple[float, str]]) -> tuple[str, list[str]]:
+    """The heading of page 1 in the largest letters, and the first paragraphs after it, up to the next heading. Lines of one
+    size that follow each other are one heading. A single letter is none: many a text begins with a large one."""
+    groups = [(size, [text for _, text in lines]) for size, lines in groupby(page_one, lambda one: one[0])]
+    largest, heading, under = 0.0, "", []
+    for number, (size, lines) in enumerate(groups):
+        text = " ".join(lines)
+        if size > largest and len(text) > 1 and _may_be_a_name(text):
+            largest, heading = size, text
+            under = next((lines for size, lines in groups[number + 1 :] if not size), [])
+    return heading, under
+
+
 def title_of(said: list[str], pages: list[Page], page_one: list[tuple[float, str]]) -> str:
-    """What ``said`` names and a page shows, whole or up to its first colon or dash, as many covers show only that; or the first
-    heading. ``said``: the title in the data, and before it the one that an earlier rule took. ``page_one``: the paragraphs of
-    page 1, each with the size of its letters if they are those of a heading, or 0."""
+    """What ``said`` names and a page shows, whole or up to its first colon or dash, as many covers show only that; or the
+    heading of page 1. ``said``: the title in the data, and before it the one that an earlier rule took. ``page_one``: the
+    paragraphs of page 1, each with the size of its letters if they are those of a heading, or 0."""
     for title in said:
         part = _SUBTITLE.split(title, maxsplit=1)[0]
         # Not the "C" of a path, nor "Microsoft Word", nor the number of a page.
         names = [title] if _PATH.match(title) or not any(map(str.isalpha, part)) else [title, part]
         for name in names:
-            if _may_be_a_name(name) and _shown(name, pages):
+            # What the data does not say was a line of page 1. A part can be a person: "A. Baker - CV".
+            if (title == said[-1] or _may_be_a_name(name)) and _shown(name, pages, person=name != title):
                 return name
-    headings = (" ".join(text for _, text in lines) for size, lines in groupby(page_one, lambda one: one[0]) if size)
-    return next(filter(_may_be_a_name, headings), "")
+    return _heading(page_one)[0]
 
 
 def author_of(said: list[str], pages: list[Page], page_one: list[tuple[float, str]]) -> str:
@@ -132,12 +152,12 @@ def author_of(said: list[str], pages: list[Page], page_one: list[tuple[float, st
         # What the data does not say was a line of page 1.
         if (author == said[-1] or _may_be_the_author(author)) and (standing := _authors_that_stand(author, pages)):
             return standing
-    short = [(size, text) for size, text in page_one if size or len(text.split()) <= 8]
     if said[-1]:  # the data names an author, but no page does
-        lines = [text for _, text in short if _BY.match(text)]
-    else:
-        title = next((number for number, (size, _) in enumerate(short) if size), 0)
-        lines = [text for size, text in short[title + 1 :] if not size][:1]
+        lines = [text for size, text in page_one if _BY.match(text) and (size or _is_short(text))]
+    elif any(size for size, _ in page_one):
+        lines = list(filter(_is_short, _heading(page_one)[1]))[:1]
+    else:  # no line is larger than the others: the first one stands for the title
+        lines = [text for _, text in page_one if _is_short(text)][1:2]
     line = next((_BY.sub("", text) for text in lines if _may_be_the_author(text)), "")
     return re.sub(r"\s*\(\d{3,4}\)$", "", line)
 
