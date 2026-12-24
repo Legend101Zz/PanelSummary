@@ -329,7 +329,8 @@ describe("turning the link off", () => {
     m.leave();
     server.held = null;
     const again = await opened();
-    expect([again.sent(), server.asked]).toEqual([undefined, [`link ${B} off`]]);
+    // the look finds a link: it is the one that is being turned off
+    expect([again.sent(), again.alert(), server.asked]).toEqual([undefined, "We can't tell yet if the link is off.", [`link ${B} off`, `book ${B}`]]);
     come();
     await again.settle();
     expect([again.sent(), !!again.button("Make a secret link"), server.asked.at(-1)]).toEqual([undefined, true, `book ${B}`]);
@@ -677,11 +678,13 @@ describe("back in this window", () => {
     await m.press("Turn off this link");
     await m.press("Turn it off");
     await m.settle();
-    expect(m.sent()).toBeUndefined();
-    server.link = LINK; // what the look from before the press has to say
+    await m.press("Make a secret link");
+    await m.settle();
+    expect(m.sent()!.url).toBe(`https://site.test/s/${NEW_LINK}`);
+    server.link = null; // what the look from before the presses has to say
     come();
     await m.settle();
-    expect([m.sent(), !!m.button("Make a secret link")]).toEqual([undefined, true]);
+    expect([m.sent()?.url, m.button("Make a secret link"), m.told()]).toEqual([`https://site.test/s/${NEW_LINK}`, undefined, "The secret link is ready."]);
   });
 });
 

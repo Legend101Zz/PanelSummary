@@ -1286,6 +1286,8 @@ export const SHARE = {
   goingOff: "Turning it off",
   toldOff: "The link is off.",
   notOff: "The link is still on. Try again.",
+  /** Turn off is not answered yet, and nobody is kept waiting for it any longer. */
+  notYet: "We can't tell yet if the link is off.",
   /** What is true could not be read. */
   notKnown: "We could not tell if there is a secret link.",
   /** The same after a press on Make or Turn off. */

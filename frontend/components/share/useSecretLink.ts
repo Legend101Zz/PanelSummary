@@ -21,16 +21,18 @@ export type Secret =
 
 export const isKnown = ({ at }: Secret) => at !== "over" && at !== "unknown";
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 401);
-/** The links that are being turned off, by manga. A page can be left meanwhile and opened again: a look would still find such a link, and show it as a good one. */
+/** So long "Turn it off" keeps a person in the menu. The press can still come true after it. */
+export const OFF_WAIT_MS = 10_000;
+/** The links that are being turned off, by manga. The menu can be left meanwhile and opened again: a look would still find such a link, and show it as a good one. */
 const ending = new Map<string, Promise<void>>();
 
 /**
- * The secret link of a private manga of one's own: read when the menu opens, made and turned off by a press only. It lives in this state and nowhere else.
- * The server has the last word: when a press is refused, or its answer is lost, the book is read again, so that a link that may be dead is never shown as a
- * good one; so it is when the page behind has the manga as private, or as public, all of a sudden, and when the person comes back from another window, where
- * they may have changed it. While Keep private is on its way (`turning`) nobody knows, and nothing is offered. `onChange`: something is not as the page behind
- * has it. It is not called for what ends the menu or could not be said: the page may turn into another one then, and take the menu along before its words were
- * read. Whoever closes the menu calls it for those.
+ * The secret link of a private manga of one's own: read when the menu opens, made and turned off by a press only. It lives in this state and nowhere else. The
+ * server has the last word: when a press is refused, or its answer is lost, the book is read again, so that a link that may be dead is never shown as a good
+ * one; so it is when the page behind has the manga as private, or as public, all of a sudden, and when the person comes back from another window, where they
+ * may have changed it. "Turn it off" keeps the menu open for OFF_WAIT_MS at most; then nobody can say yet, and the server is asked. While Keep private is on
+ * its way (`turning`) nobody knows, and nothing is offered. `onChange`: something is not as the page behind has it. It is not called for what ends the menu or
+ * could not be said: the page may turn into another one then, and take the menu along before its words were read. Whoever closes the menu calls it for those.
  */
 export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine" | "turning">, onChange?: () => void) {
   const me = useMe();
@@ -46,10 +48,16 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
   /** The last question or press: the answer to one from before it counts no more. */
   const last = useRef(0);
 
-  async function look(): Promise<Secret> {
-    if (ending.has(book.id)) await ending.get(book.id);
+  /** `notYet`: the link is still on, but it is being turned off. What is true comes when that is over. */
+  async function look(notYet?: () => void): Promise<Secret> {
     try {
-      const found = await askSecret(book.id);
+      const going = ending.get(book.id);
+      let found = await askSecret(book.id);
+      if (found.link && going) {
+        notYet?.();
+        await going;
+        found = await askSecret(book.id);
+      }
       if (book.mine && !found.mine) return { at: "over", says: SHARE.signedOut, stranger: true };
       if (found.hidden) return { at: "over", says: HIDDEN[isSiteOwner(me) ? "siteOwnersOwn" : "maker"].title };
       if (found.visibility === "public") return { at: "public" };
@@ -69,7 +77,7 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
     const mine = ++last.current;
     setNow({ at: "asking" });
     setProblem(null);
-    const found = await look();
+    const found = await look(() => mine === last.current && setNow({ at: "unknown", says: SHARE.notYet }));
     if (mine !== last.current) return;
     setNow(found);
     if (pressed ? isKnown(found) : isNews(found)) onChange?.();
@@ -122,23 +130,31 @@ export function useSecretLink(book: Pick<BookDetail, "id" | "visibility" | "mine
   const put = async (on: boolean) => {
     if (sending.current) return;
     sending.current = true;
-    last.current++;
+    const mine = ++last.current;
     setBusy(on ? "make" : "off");
     setProblem(null);
     setTold("");
-    let found: Secret;
-    try {
-      const sent = setLink(book.id, on);
-      const ends = () => void ending.delete(book.id);
-      if (!on) ending.set(book.id, sent.then(ends, ends));
-      const { link, card } = await sent;
-      found = link ? { at: "on", link, card } : { at: "none" };
-    } catch {
-      found = await look();
-      if (found.at === "unknown") found = { at: "unknown", says: SHARE.unclear };
-    }
+    const sent = setLink(book.id, on);
+    const ends = () => void ending.delete(book.id);
+    if (!on) ending.set(book.id, sent.then(ends, ends));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((come) => {
+      if (!on) timer = setTimeout(come, OFF_WAIT_MS, "late"); // Make keeps nobody
+    });
+    const plain = sent.then(
+      ({ link, card }): Secret => (link ? { at: "on", link, card } : { at: "none" }),
+      () => null, // refused, or lost
+    );
+    let found = (await Promise.race([plain, late])) ?? (await Promise.race([look(), late]));
+    clearTimeout(timer);
     sending.current = false;
     setBusy(null);
+    if (found === "late") {
+      setNow({ at: "unknown", says: SHARE.notYet });
+      found = await look();
+      if (mine !== last.current) return; // asked again meanwhile
+    }
+    if (found.at === "unknown") found = { at: "unknown", says: SHARE.unclear };
     setNow(found);
     if (found.at === (on ? "on" : "none")) setTold(on ? SHARE.toldMade : SHARE.toldOff);
     else if (found.at === (on ? "none" : "on")) setProblem(on ? SHARE.notMade : SHARE.notOff);
