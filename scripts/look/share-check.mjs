@@ -3,7 +3,7 @@
 // and no model.
 //
 //   cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
-//   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,off,still,address,menu,shots]
+//   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,who,secret,off,still,address,menu,shots]
 //
 // Env: LOOK_URL (default http://localhost:3150: where the web server is started), LOOK_API (default http://localhost:8150: exactly the NEXT_PUBLIC_API_URL of the
 // build, where this script answers), LOOK_OUT (pictures; default the temp dir). Both ports must be free.
@@ -15,6 +15,8 @@
 //   pages     /99, /0, /abc, /-1, /1e3, /007 are page 1; what can be no link and no book is not here, and the API is not asked about it
 //   lost      an API that is down, says 503 or never answers: plain tags within 2 seconds, never an error page, and /m/ is not closed to search robots for it
 //   headers   what goes with /s/, also when it is not here, with HEAD and with a slash at the end
+//   who       in Chrome: a guest, a member and the maker, each with the three kinds of link and with the normal link of a private manga: who reads what, who is told
+//             who shared it, and who has a Share button
 //   secret    in Chrome, as a guest and as the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
 //             the page that is not here. The link stands in no address and no header but the API's own, in no storage, no console line and no referrer
 //   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here. An answer about the link that is lost once
@@ -38,7 +40,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { launchChrome, sharingIsOn } from "./kit.mjs";
 
-const PARTS = ["tags", "alike", "pages", "lost", "headers", "secret", "off", "still", "address", "menu", "shots"];
+const PARTS = ["tags", "alike", "pages", "lost", "headers", "who", "secret", "off", "still", "address", "menu", "shots"];
 const argv = process.argv.slice(2);
 const chosen = argv[0] === "--only" ? (argv[1]?.split(",") ?? []) : PARTS;
 if ((argv.length && (argv.length !== 2 || argv[0] !== "--only")) || chosen.some((p) => !PARTS.includes(p))) {
@@ -428,6 +430,40 @@ const parts = {
     }
     const open = await ask(`/m/${PUBLIC}`);
     check(!open.headers.some((h) => /^(referrer-policy|x-robots-tag):/.test(h)), "a public manga has none of these");
+  },
+
+  async who() {
+    const shares = sharingIsOn();
+    const people = [["a guest", ""], ["a member", MEMBER], ["the maker", MAKER]];
+    for (const [who, cookie] of people) {
+      const maker = cookie === MAKER;
+      // [what it is, the address, its page, its title, whether this person may read it, whether they can share it from here]
+      for (const [what, path, page, title, reads, has] of [
+        ["a public manga", `/m/${PUBLIC}`, 1, TITLE, true, true],
+        ["page 3 of a public manga", `/m/${PUBLIC}/3`, 3, TITLE, true, true],
+        ["a secret link", `/s/${LINK}`, 1, books[PRIVATE].title, true, false],
+        ["a private manga by its normal link", `/m/${PRIVATE}`, 1, books[PRIVATE].title, maker, true],
+        ["page 3 of a private manga by its normal link", `/m/${PRIVATE}/3`, 3, books[PRIVATE].title, maker, true],
+      ]) {
+        const { ctx, tab, seen } = await open({ cookie });
+        heard = [];
+        await tab.goto(WEB.origin + path);
+        if (reads) await drawn(tab, page);
+        else await tab.getByText("This manga is not here.").first().waitFor();
+        await quiet(tab);
+        const strip = await tab.locator("[role=note]").allInnerTexts();
+        const share = await shareButton(tab).count();
+        if (reads) {
+          const told = strip.join(" ").replace(/\s+/g, " ");
+          const right = maker ? !strip.length : told.includes(`@writer shared ${title} with you`);
+          check(right && share === (shares && has ? 1 : 0), `${who} opens ${what}: page ${page}, ${told ? `"${told}"` : "no strip"}, ${share ? "a" : "no"} Share button`);
+        } else {
+          const all = `${await tab.content()} ${await tab.title()} ${seen.console.join(" ")}`;
+          check(!all.includes(title) && !strip.length && !share && !heard.some((q) => q.url.includes(editionOf(PRIVATE))), `${who} opens ${what}: "This manga is not here.", and nothing of it is told`);
+        }
+        await ctx.close();
+      }
+    }
   },
 
   async secret() {
