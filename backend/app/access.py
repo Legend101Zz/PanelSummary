@@ -138,6 +138,12 @@ def can_read(book: LibraryBook, user: Optional[User], link: Optional[str] = None
     return not is_private(book) or owns(book, user) or is_site_owner(user) or opened_by(book, link)
 
 
+def only_by_link(book: LibraryBook, user: Optional[User]) -> bool:
+    """Of a person who was let in (``can_read``): whether nothing but their link opened the book. They are told what the
+    pages of a shared link show, and less than everybody is told of a public manga."""
+    return not can_read(book, user)
+
+
 def can_edit(book: LibraryBook, user: Optional[User]) -> bool:
     return owns(book, user) or is_site_owner(user)
 
@@ -167,6 +173,13 @@ def can_save(book: LibraryBook, user: Optional[User]) -> bool:
 def shown_title(book: LibraryBook, viewer: Optional[User]) -> str:
     """The title as this viewer is told it. One made from the file name is for those who may edit the book."""
     return "Untitled book" if book.title_from_file and not can_edit(book, viewer) else book.title
+
+
+def told_titles(book: LibraryBook, viewer: Optional[User]) -> dict[str, str]:
+    """The title in every answer that something can be shared from. Those who may edit the book are told how others read it
+    too, for all that they hand to others. Nobody else learns that there is a difference: the field is not there."""
+    others = {"title_for_others": shown_title(book, None)} if can_edit(book, viewer) else {}
+    return {"title": shown_title(book, viewer), **others}
 
 
 def is_sample_book(book: LibraryBook, owner: Optional[User]) -> bool:

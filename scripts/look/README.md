@@ -399,19 +399,21 @@ on the live site. Run it after every change to the policy, the middleware, `next
 ## The shared pages: `share-check.mjs`
 
 Opens `/m/{book}`, `/m/{book}/{page}` and `/s/{link}` of a **production build** and checks what a chat app, a stranger and a log get to see of them. It starts
-the web server itself (3150) and answers for the API itself (8150), so both ports must be free and nothing else is needed. Not in `run-set.mjs`, which runs
+the web server itself (3150) and answers for the API itself (8150), so both ports must be free and nothing else is needed. It does not test who may read what:
+that is the API's to say (`backend/tests/test_links.py`, `test_access_matrix.py`), and here the API is a stand-in. Not in `run-set.mjs`, which runs
 against the development server.
 
 ```zsh
 cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
-node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,off,still,address,menu,shots]
+node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,who,secret,off,still,address,menu,shots]
 ```
 
 - `tags`, `alike`, `pages`, `lost`, `headers` ask without a browser: the tags stand in the head for each robot, a private manga answers like one that does not
   exist to the byte, a strange page number is page 1, an API that does not answer gives plain tags within 2 seconds, and what goes with `/s/`.
-- `secret`, `off`, `still`, `address` are in Chrome: a secret link is in no address, header, storage or console line but the API's own header, whichever way a
-  guest or the maker leaves, also from the crash page; it is turned off while it is read, or an answer about it is lost; nothing moves when it is decided who is
-  looking; the address follows the page, and Back opens it. `shots` takes the pictures.
+- `who`, `secret`, `off`, `still`, `address` are in Chrome: what a guest, a member and the maker get to see with each kind of link; a secret link is in no
+  address, header, storage or console line but the API's own header, whichever way a guest or the maker leaves, also from the crash page; it is turned off while
+  it is read, or an answer about it is lost; nothing moves when it is decided who is looking; the address follows the page, and Back opens it. `shots` takes the
+  pictures.
 - `menu` is the share menu, in Chrome: who has a Share button; that its code comes with the first hover, focus or press; the link, the four addresses (read, never
   opened) and the picture, also a slow or missing one; copying; the secret link that is made and turned off, with answers that are lost or refused; a manga that
   becomes private or public, and a link that ends, while the menu is open; keys, wheel and finger over the menu; and ten sizes with a long title and doubled text. It follows `FEATURES.share` of the site it stands beside: with it off, it checks that

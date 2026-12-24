@@ -7,6 +7,9 @@ A picture is kept under a name made from all that is on it (``key``), in a folde
 change of the title, of the page or of anything else is another file. All of them together stay under a limit; the oldest go
 first. Nothing is kept of a book that is gone (``forget``, called by ``app/deletion.py``).
 
+One page is drawn at a time, and a few requests may wait for their turn (``_turn``). The art of a page can have some MB, so it is
+loaded when the turn has come.
+
 A page that cannot be drawn is remembered for a day, whoever asks and from whatever address, so that it takes its time once.
 With three of them in a book no page of it is tried that day (``pdf_pages.tried_before``).
 """
@@ -25,16 +28,16 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import NamedTuple, Optional
+from typing import AsyncIterator, Awaitable, Callable, NamedTuple, Optional
 from weakref import WeakValueDictionary
 
 from bson import ObjectId
 
 from app import access
-from app.card_child import draw
+from app.card_child import SPINES, draw
 from app.documents import Edition, EditionPage, LibraryBook, User
 from app.pdf_pages import HEAVY_FOR_S, kept_picture, tried_before
-from app.pdf_process import PdfTooHeavy, in_card_process
+from app.pdf_process import CARDS, PdfBusy, PdfProcessKilled, PdfTooHeavy, in_card_process
 from app.settings import get_settings
 from app.uploads import keep_free_of_pictures
 
@@ -42,7 +45,7 @@ log = logging.getLogger(__name__)
 
 LIMIT_S = 10
 MAX_FOLDER_BYTES = 200 * 1024 * 1024  # a picture has about 200 KB
-_LOOK = 1  # goes up with every change of what app/card_child.py draws: what was kept before is then not used any more
+_LOOK = 3  # goes up with every change of what app/card_child.py draws: what was kept before is then not used any more
 
 
 class CardNotDrawn(Exception):
@@ -53,33 +56,59 @@ class _Card(NamedTuple):
     edition_id: str
     page_number: int  # the page that is on it
     svg_hash: str
-    texts: tuple[str, str, str, Optional[int], int]  # title, author, handle, page, pages: as ``draw`` takes them
+    beside_it: tuple[str, str, str, Optional[int], int, str]  # title, author, handle, page, pages, spine: as ``draw`` takes them
 
 
-def key(svg_hash: str, title: str, author: str, handle: str, page: Optional[int], pages: int) -> str:
+def key(svg_hash: str, title: str, author: str, handle: str, page: Optional[int], pages: int, spine: str) -> str:
     """The name of the file, from all that is on the picture. ``page``: the one that is shared; None: the whole manga."""
-    return hashlib.sha256(json.dumps([_LOOK, svg_hash, title, author, handle, page, pages]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([_LOOK, svg_hash, title, author, handle, page, pages, spine]).encode()).hexdigest()
 
 
-async def picture(book: LibraryBook, page: Optional[int] = None) -> Optional[bytes]:
+def spine_colour(book_id: str) -> str:
+    """The colour that the cover of the book has in the app (``spineColour`` in frontend/components/shelf/spine.ts): FNV-1a, 32 bits."""
+    found = 0x811C9DC5
+    for one in book_id.encode():
+        found = (found ^ one) * 0x01000193 & 0xFFFFFFFF
+    return list(SPINES)[found % len(SPINES)]
+
+
+async def picture(book: LibraryBook, page: Optional[int], hung_up: Callable[[], Awaitable[bool]]) -> Optional[bytes]:
     """The PNG for the whole manga, or for one page of it. None: the page is not drawn, or gone. Raises ``CardNotDrawn``, and
-    ``PdfBusy`` when too many wait already."""
+    ``PdfBusy`` when it cannot be drawn now. ``hung_up``: whether nobody waits for it any more."""
     card = await _card(book, page)
     if card is None:
         return None
-    file = _folder(str(book.id)) / f"{key(card.svg_hash, *card.texts)}.png"
+    file = _folder(str(book.id)) / f"{key(card.svg_hash, *card.beside_it)}.png"
     png = await asyncio.to_thread(kept_picture, file)
     if png is None:
         async with _TURNS.setdefault(card.svg_hash, asyncio.Lock()):
             # the request before this one may have drawn it, or found that the page cannot be drawn
             png = await asyncio.to_thread(kept_picture, file)
             if png is None:
-                png = await _draw(book, card, file)
+                png = await _draw(book, card, file, hung_up)
     return png
 
 
-# One request at a time for each page, by the hash of its SVG. In the memory of the one API process, while somebody holds it.
+# One request at a time for each page, by the hash of its SVG, and one for all of them (``_ALL``). In the memory of the one API
+# process, while somebody holds it.
 _TURNS: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+_ALL = "all"
+_in_line = 0  # requests that have the turn of all or wait for it
+
+
+@contextlib.asynccontextmanager
+async def _turn(hung_up: Callable[[], Awaitable[bool]]) -> AsyncIterator[None]:
+    global _in_line
+    if _in_line > CARDS.waiting:
+        raise PdfBusy("too many pictures are waiting")
+    _in_line += 1
+    try:
+        async with _TURNS.setdefault(_ALL, asyncio.Lock()):
+            if await hung_up():  # the web server goes on with the request of a browser that went away
+                raise PdfBusy("the browser went away")
+            yield
+    finally:
+        _in_line -= 1
 
 
 async def _card(book: LibraryBook, page: Optional[int]) -> Optional[_Card]:
@@ -95,8 +124,8 @@ async def _card(book: LibraryBook, page: Optional[int]) -> Optional[_Card]:
     if edition is None or maker is None or row is None or not row.get("svg_hash"):
         return None
     count = edition.page_total if page else await pages.count_documents(drawn)
-    texts = (access.shown_title(book, None), author_line(book.author), maker.handle, page, max(count, number))
-    return _Card(edition_id, number, row["svg_hash"], texts)
+    texts = (access.shown_title(book, None), author_line(book.author), maker.handle)
+    return _Card(edition_id, number, row["svg_hash"], (*texts, page, max(count, number), spine_colour(str(book.id))))
 
 
 def author_line(author: str) -> str:
@@ -106,16 +135,19 @@ def author_line(author: str) -> str:
     return " ".join(re.sub(r"[(\[].*", "", author, flags=re.DOTALL).split())
 
 
-async def _draw(book: LibraryBook, card: _Card, file: Path) -> Optional[bytes]:
+async def _draw(book: LibraryBook, card: _Card, file: Path, hung_up: Callable[[], Awaitable[bool]]) -> Optional[bytes]:
     mark = file.with_name(f"{hashlib.sha256(card.svg_hash.encode()).hexdigest()}.heavy")
     if await asyncio.to_thread(tried_before, mark):
         raise CardNotDrawn("it was tried before")
     this_one = {"edition_id": card.edition_id, "page_number": card.page_number, "status": "accepted", "svg_hash": card.svg_hash}
-    row = await EditionPage.get_motor_collection().find_one(this_one, {"svg": 1})
-    if row is None or not row.get("svg"):  # it is being drawn anew
-        return None
     try:
-        png = await in_card_process(draw, row["svg"], *card.texts, limit_s=LIMIT_S)
+        async with _turn(hung_up):
+            row = await EditionPage.get_motor_collection().find_one(this_one, {"svg": 1})
+            if row is None or not row.get("svg"):  # it is being drawn anew
+                return None
+            png = await in_card_process(draw, row["svg"], *card.beside_it, limit_s=LIMIT_S)
+    except PdfProcessKilled as error:  # the server is short of memory, and that need not be this page's doing
+        raise PdfBusy(str(error)) from error
     except (PdfTooHeavy, ValueError) as error:  # it took too much, or ended the process, or it is no page
         log.warning("page %d of edition %s has no preview picture: %s", card.page_number, card.edition_id, error)
         await asyncio.to_thread(_mark, mark)

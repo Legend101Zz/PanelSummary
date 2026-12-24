@@ -77,7 +77,7 @@ describe("KeepPrivate", () => {
         const html = members("private", me);
         expect(html).not.toMatch(/<input|role="switch"|Keep private/);
         expect(lineOf(html)).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/);
-        expect(html.replace(/<[^>]+>/g, "")).toBe("Private, only the person who made it and you can see it. Only they can make it public again.");
+        expect(html.replace(/<[^>]+>/g, "")).toBe("Private, only the person who made it, you and people with a secret link, if there is one, can see it. Only its maker can make it public again.");
         expect(html).toContain('data-keep-private="private"');
       }
     });

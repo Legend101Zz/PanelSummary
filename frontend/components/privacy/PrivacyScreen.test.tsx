@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Page, { metadata } from "@/app/(app)/privacy/page";
 import { metadata as rootMetadata } from "@/app/layout";
-import { GITHUB_URL, GOOGLE_USER_DATA_POLICY_URL, ISSUES_URL, NEW_MANGA_PUBLIC, ownKeyWords, PRIVACY_SECTIONS, UPLOAD_TOLD } from "@/lib/words";
+import { GITHUB_URL, GOOGLE_USER_DATA_POLICY_URL, ISSUES_URL, NEW_MANGA_PUBLIC, KEEP_PRIVATE, ownKeyWords, PRIVACY_SECTIONS, SHARE, UPLOAD_TOLD } from "@/lib/words";
 import { PrivacyScreen } from "./PrivacyScreen";
 
 const source = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -32,6 +32,7 @@ describe("the Privacy page", () => {
       "Who runs this",
       "What we get when you sign in with Google",
       "What we keep about you",
+      "Share links",
       "Cookies and your browser",
       "Who else sees data",
       "Your own model key",
@@ -83,16 +84,16 @@ const section = (id: string) =>
 describe("the Privacy page says what stays after an account is deleted", () => {
   it("the whole of Deleting your account", () => {
     expect(section("delete")).toEqual([
-      'In Settings, under Account, press "Delete account…" and type your handle to confirm. If you added a model key of your own, it is removed from this browser first. Then this deletes at once your account, the list of manga you saved and all your sessions (you are signed out everywhere). Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file. All your books leave the lists of the people who saved them, and reports about them are deleted. Reports that you sent stay: they do not say who sent them.',
+      'In Settings, under Account, press "Delete account…" and type your handle to confirm. If you added a model key of your own, it is removed from this browser first. Then this deletes at once your account, the list of manga you saved and all your sessions (you are signed out everywhere). Every link to your manga stops working, and the preview pictures that we kept for these links are deleted. Books that MiniMax has made no reading notes for are deleted too, with their PDF file, unless another book we hold uses the very same file. All your books leave the lists of the people who saved them, and reports about them are deleted. Reports that you sent stay: they do not say who sent them.',
       "Books that MiniMax has read and made reading notes for stay, private ones too, with no owner. We keep the PDF file as you uploaded it, its text, the reading notes, the plans, the drawn pages, and technical records of that work, such as which model was used, what it cost and when. Your account and the name of the file you uploaded are removed from them, but anything written inside the PDF is still there. Nobody can open these books on the site. With each of these books we also note the date it was taken off your account. We keep them because reading and drawing a book costs money, and we may use that work again if someone adds the same PDF. The site does not do that yet.",
       "You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.",
       "If you used free pages, we also keep a one-way code made from your Google account id, with the number of pages you used, so that a new account with the same Google account does not get new free pages. The code can't be turned back into the id. The record of a day on which you started a manga stays for up to two days, and what each free manga cost us stays in the list of its day. Both are described above.",
-      "Backups made before that still hold all of it: a nightly one for up to 7 days, one made by hand before a large change of the site until about two weeks after that change. Server logs stay for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book.",
+      "Backups made before that still hold all of it: a nightly one for up to 7 days, one made by hand before a large change of the site until about two weeks after that change. Server logs stay for up to 14 days. The site owner's account can't be deleted there, and neither can an account that holds the site's sample book. What a chat app or a site has kept of a link stays there: we can't delete that.",
     ]);
   });
 
   it("says where the first handle comes from", () => {
-    expect(section("google")[1]).toContain("the names of its sections. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
+    expect(section("google")[1]).toContain("What people with a secret link see is under \"Share links\" below. We try to make your first handle from your name, and you can change it in Settings. The site does not show your photo.");
   });
 
   it("does not say the Google id is only used to sign in and to know whose books are whose: the codes of the free pages and of a day's starts are made from it", () => {
@@ -107,7 +108,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
       "Your sessions, one for each time you sign in. A session holds your account id, when it started, about when you were last here, and when it ends: about 30 days after your last visit, or when you sign out in that browser. Then it is deleted. We store only a hash of the sign-in cookie, never the cookie itself. While you sign in, we also keep a short record of that sign-in, for about 10 minutes.",
       "Your books, if you make manga: the PDFs you upload and their file names, the text read from them, the reading notes, plans and manga pages made from them, and a record of each reading and each drawing: who started it and when, and for a drawing also whether it used free pages or a key of your own, which model was used and what it cost. We also store pictures of your PDF's pages with the book, and they go with it.",
       "The manga you saved, and when. Nobody else sees that list. When someone else's manga becomes private or hidden, your list does not show it until it is public again. When it is removed, or you take it off your list, we delete that you saved it.",
-      "Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker and the site owner. A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner. Only the PDF of the site's own sample is open to everyone.",
+      "Public manga can be read by anyone and show in the feed with your handle. Private ones only by their maker, the site owner and, if the maker makes a secret link, everybody who has that link (see \"Share links\" below). A book that you add is public, unless you chose in Settings that new manga start private, but other people see it only once its first page is drawn. Until then only you and the site owner see it. You can make it private on its page. The PDF itself can be opened only by you and the site owner, never with a link. Only the PDF of the site's own sample is open to everyone.",
       "If someone reports a manga we keep the reason and the note, and when the first and the last report of it came, not who sent it. Only the site owner sees that. It is deleted when the manga is removed.",
       "The site owner can hide a manga. Then only its maker and the site owner see it. If you remove a manga of yours while it is hidden, your account keeps a fingerprint of its PDF, a code made from the file, so that the same PDF starts hidden when you add it again. The site owner can end that. The fingerprint is deleted with your account.",
       "On a day you start a manga on free pages or on a key of your own, go on with one or have a page of one drawn again, we also keep a one-way code made from your Google account id, with that date and how often you did so. A start that was refused can leave this record too. It stays when you delete your account, so that a new account does not get more that day. It is deleted after two days at the most.",
@@ -130,9 +131,9 @@ describe("the Privacy page says what stays after an account is deleted", () => {
     expect(NEW_MANGA_PUBLIC).toMatch(/^New manga are public: once the first page is drawn, anyone can find them on this site\./);
   });
 
-  it("says that a public book shows the handle, the title and the author written in the PDF, and its sections", () => {
+  it("says what everybody reads of a public book, also on what its manga leaves out, and what a secret link shows of a private one", () => {
     expect(section("google")[1]).toContain(
-      "Other people see only your handle, next to your public books. A public book also shows the title and the author that are written in the PDF, its length and the names of its sections. We try to make",
+      "Other people see only your handle, next to your public books, and next to a private one when they have a secret link to it. Both show the title and the author that stand on the PDF's pages. A public book also shows its length, the names of all its sections, when it was added and drawn, and short notes on what the book says, also on points that the manga leaves out. What people with a secret link see is under \"Share links\" below. We try to make",
     );
   });
 
@@ -182,12 +183,43 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("tells of the backup that is made by hand, and that the logs can show where a report came from", () => {
     expect(section("logs")[0]).toBe(
-      "The web server's log and the app's own log hold IP addresses and the pages asked for. The web server's log also holds the browser name, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address reported which manga, and when. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before a large change of the site we also make a backup by hand, and keep it until about two weeks after that change. Logs and backups are not sent anywhere else.",
+      "The web server's log and the app's own log hold IP addresses and the pages asked for. They leave out the address of a secret link and of its preview picture. One exception: when a browser or a program sends something broken or much too large, the web server's log keeps the whole address, also that of a secret link. The web server's log also holds the browser name and the page or site that somebody came from, and the app's log notes each sign-in and each account deletion by account id, each report of a manga and its reason, each time the site owner hides a manga or shows it again, by the manga's number, and the steps of each reading and each drawing by its number. Both are kept for 14 days. So for 14 days the logs can show which IP address read or reported which manga, and when, also with a secret link. Nightly backups of the database and the stored files are kept for 7 days, on the same server. Before some large changes of the site we also make a backup by hand, and keep it until about two weeks after that change. All these backups hold the secret links of that moment too. Logs and backups are not sent anywhere else.",
     );
   });
 
   it("says a session is one sign-in, not one browser", () => {
     expect(section("keep")[1]).toMatch(/^Your sessions, one for each time you sign in\. A session holds your account id,/);
+  });
+});
+
+describe("the Privacy page says what a link shows, to whom, and until when", () => {
+  it("the whole of Share links: each sentence is a promise that the code must keep", () => {
+    expect(section("share")).toEqual([
+      "A public manga has a link that anybody can share, not only its maker. Everyone can open it, without an account. It opens the manga at its start or at one page, and the rest can be read from there. Search engines may find and list it.",
+      "For a private manga of yours you can make a secret link. There is none until you press the button for it. Everybody who has the link can read the manga, without an account, and can pass the link on. The link always opens the manga as it is at that moment: pages and parts that you draw later can be read with it too, and so can earlier versions. People with the link see the pages, the title, the author and your handle, the names of the sections that the manga has pages for, and under \"Sources\" the lines of each page and short notes on what it tells or was meant to tell. They never see the PDF, or our other notes on the book. The manga still does not show in the feed. We keep no list of who opened the link. But the browsers that opened it have its address in their history. What our logs hold is described below.",
+      "A secret link works until you turn it off, remove the manga or delete your account. It also ends when you make the manga public and then private again. In between, while the manga is public, the link still opens it, as its public link does. The site owner can make a public manga private too, and that ends its secret link as well. While the site owner hides a manga, its links don't open it for others; when it is shown again, they work again. When we have to put back a backup or an older version of the site, we end all secret links, and we may do so when some of them may have got out.",
+      "A link that has ended never opens anything again. You can make a new one for the same manga, with another address. But what somebody has already seen may still be on their screen, or in a copy that they made, and a search engine can keep what it took of a manga while it was public. We can't take that back.",
+      "Most chat apps and sites fetch a preview from us as soon as somebody sends or posts a link there: a picture and a few words. The preview shows page 1, or the page that was shared, with the title and the author that stand on the PDF's pages, the handle of the manga's maker and the number of pages. The preview of a secret link shows the same, always with page 1. So when you send a secret link, that app or site gets page 1 and the title of your private manga, and the link, which opens the rest. It can keep its own copy of the link and of the preview. We can't take that copy back, not even when the link is off, the manga is private or your account is deleted.",
+      "We keep the secret link and the preview pictures on our server, with the manga. The link is deleted when it ends. The pictures are deleted when the manga is removed, or earlier to make room.",
+      "WhatsApp, X, Telegram and Email in the share menu are only links. Nothing of those services is part of our pages, and they learn nothing before you press one. When you press one, your browser hands it the title and the link, a secret link too. \"More…\" hands the title and the link to the share menu of your device.",
+      "The page of a secret link does not tell the site that you go to next where you come from, and it asks search engines not to list it.",
+    ]);
+  });
+
+  it("names the buttons of the share menu as they are, and never says that a secret link is safe or that nobody else can see it", () => {
+    expect(section("share")[6]).toContain(`${SHARE.whatsapp}, ${SHARE.x}, ${SHARE.telegram} and ${SHARE.email} in`);
+    expect(section("share")[6]).toContain(`"${SHARE.more}" hands`);
+    expect(section("share").join(" ")).not.toMatch(/nobody else|only you can|anonymous/i);
+  });
+
+  it("no other sentence of the page still says that a private manga is for its maker and the site owner alone", () => {
+    expect(text).not.toContain("only by their maker and the site owner");
+    expect(KEEP_PRIVATE.onLink).toContain("people with the link"); // the switch on the manga's page says the same
+  });
+
+  it("names those who get a link among those who see data, and asks for no secret link in a public issue", () => {
+    expect(section("others")[2]).toBe("The chat app or the site where somebody sends or posts a link to a manga: it gets the link and a preview of the manga (see \"Share links\" above).");
+    expect(section("questions")[0]).toContain("so do not post private details or a secret link there.");
   });
 });
 

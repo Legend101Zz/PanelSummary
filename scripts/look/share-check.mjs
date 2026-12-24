@@ -2,8 +2,11 @@
 // to see of them. It starts the web server itself and stands in for the API (with the real page art of backend/samples), so it needs no database, no seed
 // and no model.
 //
+// So it does NOT test who may read what. The stand-in has a rule of its own (`answer`, below), and with the real gate wide open all of this would pass. It tests
+// what the screens and the web server make of the API's answers. The gate itself is tested in backend/tests/test_links.py and test_access_matrix.py.
+//
 //   cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
-//   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,secret,off,still,address,menu,shots]
+//   node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,who,secret,off,still,address,menu,shots]
 //
 // Env: LOOK_URL (default http://localhost:3150: where the web server is started), LOOK_API (default http://localhost:8150: exactly the NEXT_PUBLIC_API_URL of the
 // build, where this script answers), LOOK_OUT (pictures; default the temp dir). Both ports must be free.
@@ -15,7 +18,9 @@
 //   pages     /99, /0, /abc, /-1, /1e3, /007 are page 1; what can be no link and no book is not here, and the API is not asked about it
 //   lost      an API that is down, says 503 or never answers: plain tags within 2 seconds, never an error page, and /m/ is not closed to search robots for it
 //   headers   what goes with /s/, also when it is not here, with HEAD and with a slash at the end
-//   secret    in Chrome, as a guest and as the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
+//   who       in Chrome: a guest, a member and the maker, each with the three kinds of link and with the normal link of a private manga: what each of them sees,
+//             who is told who shared it, and who has a Share button
+//   secret    in Chrome, as a guest, a member and the maker: a manga is read with a secret link, reported and left by every way out, also those of the crash page and of
 //             the page that is not here. The link stands in no address and no header but the API's own, in no storage, no console line and no referrer
 //   off       in Chrome: the link is turned off while it is read; the next page and the one before are not here. An answer about the link that is lost once
 //             costs nothing, and lost twice, the reload that is asked for opens the page that was wanted
@@ -39,7 +44,7 @@ import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { launchChrome, sharingIsOn } from "./kit.mjs";
 
-const PARTS = ["tags", "alike", "pages", "lost", "headers", "secret", "off", "still", "address", "menu", "shots"];
+const PARTS = ["tags", "alike", "pages", "lost", "headers", "who", "secret", "off", "still", "address", "menu", "shots"];
 const argv = process.argv.slice(2);
 const chosen = argv[0] === "--only" ? (argv[1]?.split(",") ?? []) : PARTS;
 if ((argv.length && (argv.length !== 2 || argv[0] !== "--only")) || chosen.some((p) => !PARTS.includes(p))) {
@@ -128,22 +133,25 @@ function answer(path, { cookie = "", "x-share-link": link }, query = "") {
   if (path === "/auth/me") return { user: cookie.includes("ps_session") && !signedOut ? { id: "u", name: "Sample", handle: mine ? "writer" : "sample", email: "x@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null } : null, signup: "open", google: true, can_make: false, making: "owner", own_key: false, can_delete: false };
   if (path === "/links/me") return link === LINK && linkIsOn ? { book_id: PRIVATE, card: CARD } : made && link === made ? { book_id: OWN, card: cardOf(made) } : null;
   const byLink = link === LINK && linkIsOn ? PRIVATE : null;
+  /** Who has only the link is told less, in the same shape (`_NOT_BY_LINK` in backend/app/api). */
+  const only = (view, less) => (byLink && !mine ? { ...view, ...less } : view);
+  const ofEdition = { coverage: {}, scope: null, created_at: "", finished_at: null, active_seconds: null };
   const readable = (book) => books[book] && ((books[book].visibility === "public" && !books[book].undrawn) || (mine && !books[book].hidden) || byLink === book);
   const [, kind, name, more, n] = path.split("/");
   const book = kind === "books" ? name : name === NEWER ? REDRAWN : Object.keys(books).find((b) => editionOf(b) === name);
   if (!readable(book)) return null;
   if (kind === "books" && more === "report") return { ok: true };
   if (kind === "books" && !more) {
-    return {
+    return only({
       id: book, title: mine ? books[book].title : (books[book].forOthers ?? books[book].title), author: sample.book.author, status: "parsed", error: null, page_count: 22, word_count: 4775, section_count: 4, parser: "x", parse_job_id: null, created_at: sample.book.created_at,
       owner_handle: "writer", visibility: books[book].visibility, mine, can_edit: mine, can_make: mine, can_see_source: mine, sections: [], page_words: [], latest_edition: editionView(book), saved: false, feed_edition_id: books[book].undrawn ? null : editionOf(book),
       undrawn: !!books[book].undrawn, ...(mine ? { link: book === OWN ? made : null, title_for_others: books[book].forOthers ?? books[book].title } : {}),
-    };
+    }, { page_count: 0, word_count: 0, section_count: 0, parser: "", created_at: "" });
   }
   const newer = { ...editionView(book), id: NEWER, status: "drawing", pages_accepted: 1, finished_at: null };
-  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), editionView(book)];
+  if (kind === "books" && more === "editions") return [...(book === REDRAWN ? [newer] : []), only(editionView(book), ofEdition)];
   if (name === NEWER) return more ? null : { ...newer, job: null, has_plan: true, plan_omitted: null, book: null, pages: pages.map((p) => ({ ...p, status: p.page_number === 2 ? "accepted" : "pending" })) };
-  if (kind === "editions" && !more) return { ...editionView(book), job: null, has_plan: true, plan_omitted: null, book: { title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : pages };
+  if (kind === "editions" && !more) return { ...only(editionView(book), ofEdition), job: null, has_plan: true, plan_omitted: null, book: only({ title: books[book].title, author: sample.book.author, sections: [], cast: [], claims: [] }, { title: null, author: null, claims: undefined }), pages: books[book].undrawn ? pages.map((p) => ({ ...p, status: p.page_number === 1 ? "failed" : p.status })) : pages };
   if (kind === "editions" && more === "pages") {
     const found = sample.pages.find((p) => p.page_number === Number(n));
     if (!found) return null;
@@ -446,10 +454,48 @@ const parts = {
     check(!open.headers.some((h) => /^(referrer-policy|x-robots-tag):/.test(h)), "a public manga has none of these");
   },
 
+  async who() {
+    const shares = sharingIsOn();
+    const people = [["a guest", ""], ["a member", MEMBER], ["the maker", MAKER]];
+    for (const [who, cookie] of people) {
+      const maker = cookie === MAKER;
+      // [what it is, the address, its page, its title, whether this person may read it, whether they can share it from here]
+      for (const [what, path, page, title, reads, has] of [
+        ["a public manga", `/m/${PUBLIC}`, 1, TITLE, true, true],
+        ["page 3 of a public manga", `/m/${PUBLIC}/3`, 3, TITLE, true, true],
+        ["a secret link", `/s/${LINK}`, 1, books[PRIVATE].title, true, false],
+        ["a private manga by its normal link", `/m/${PRIVATE}`, 1, books[PRIVATE].title, maker, true],
+        ["page 3 of a private manga by its normal link", `/m/${PRIVATE}/3`, 3, books[PRIVATE].title, maker, true],
+      ]) {
+        const { ctx, tab, seen } = await open({ cookie });
+        heard = [];
+        await tab.goto(WEB.origin + path);
+        const shows = await Promise.any([drawn(tab, page).then(() => "the manga"), tab.getByText("This manga is not here.").first().waitFor().then(() => "that it is not here")]).catch(() => "neither the manga nor that it is not here");
+        if (shows !== (reads ? "the manga" : "that it is not here")) {
+          check(false, `${who} opens ${what}: the page shows ${shows}`);
+          await ctx.close();
+          continue;
+        }
+        await quiet(tab);
+        const strip = await tab.locator("[role=note]").allInnerTexts();
+        const share = await shareButton(tab).count();
+        if (reads) {
+          const told = strip.join(" ").replace(/\s+/g, " ");
+          const right = maker ? !strip.length : told.includes(`@writer shared ${title} with you`);
+          check(right && share === (shares && has ? 1 : 0), `${who} opens ${what}: page ${page}, ${told ? `"${told}"` : "no strip"}, ${share ? "a" : "no"} Share button`);
+        } else {
+          const all = `${await tab.content()} ${await tab.title()} ${seen.console.join(" ")}`;
+          check(!all.includes(title) && !strip.length && !share && !heard.some((q) => q.url.includes(editionOf(PRIVATE))), `${who} opens ${what}: "This manga is not here.", and nothing of it is told`);
+        }
+        await ctx.close();
+      }
+    }
+  },
+
   async secret() {
     const leaks = [];
     const requests = [];
-    for (const [who, cookie] of [["a guest", ""], ["the maker", MAKER]]) {
+    for (const [who, cookie] of [["a guest", ""], ["a member", MEMBER], ["the maker", MAKER]]) {
       const { ctx, tab, seen } = await open({ cookie });
       const look = async (where) => {
         await quiet(tab);

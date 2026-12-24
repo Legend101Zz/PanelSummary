@@ -114,7 +114,7 @@ the complete v0.1 run of the same book (60 pages) it is 0.48 → 0.35.
 ## v0.4, step by step (not released yet)
 
 v0.4 is built in steps. Step 2 (sign-in, one library for each person) is live. Step 3 (free pages for members, the feed, drawing with a
-model key of one's own) is this chapter. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
+model key of one's own) comes first in this chapter, then step 4 (share links). **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
 the prompts are the ones of before. The numbers below are about the app.
 
 | | Step 2 (2026-12-22) | Step 3 (2026-12-24) | Source |
@@ -161,6 +161,50 @@ step 3 build before the pages got their policy for scripts, not with step 2:
 - **Worse.** Every page loads more JavaScript, the reader 24% more. The server makes each page anew for each request, which takes it two to four times as long.
 - **Not measured.** The quality of a free manga of 10 pages with the real model, and any call from a browser to the real MiniMax: both are steps of
   [`docs/v0.4/STEP3-GO-LIVE.md`](v0.4/STEP3-GO-LIVE.md). Step 2's times between screens. Phones other than in a simulated size. Safari with an own key.
+
+### Step 4: share links
+
+A public manga, or one page of it, has a short link, and a private one can get a secret link. No judged run here either: the goals, the prompts and the
+page art are the ones of before.
+
+| | Step 3 (2026-12-24) | Step 4 (2026-12-24) | Source |
+|---|---|---|---|
+| Backend tests | 2,272 | 2,523 | `pytest --collect-only` |
+| Frontend tests | 3,287 in 152 files | 3,509 in 165 files | `vitest list` |
+| Agent worker, agent runtime | 331 and 143 | 331 and 143 | `vitest list` |
+| Checks of the shared pages in a real browser | — | 230 | `scripts/look/share-check.mjs`, its last line |
+
+**What the browser loads for a page** (as above: gzipped, from `next build`, on the same Mac):
+
+| Page | Step 3 | Step 4 | Change |
+|---|---|---|---|
+| The shelf | 184 kB | 182 kB | −2 |
+| A book | 210 kB | 209 kB | −1 |
+| The reader | 192 kB | 190 kB | −2 |
+| Settings | 173 kB | 175 kB | +2 |
+| Add a book | 162 kB | 164 kB | +2 |
+| Welcome | 165 kB | 167 kB | +2 |
+| The PDF viewer | 158 kB | 160 kB | +2 |
+| The feed | 165 kB | 168 kB | +3 |
+| Privacy | 107 kB | 107 kB | 0 |
+| A shared page (`/m/...`, `/s/...`) | — | 190 kB | new |
+
+The share menu is not in these numbers: 5.4 kB more, loaded when somebody goes for the button.
+
+**The preview picture for a chat** (on a Mac, from the API):
+
+| | Time |
+|---|---|
+| The first one after the API started | 0.50 s |
+| Each other one that is not kept yet (the 18 pages of the built-in sample) | 0.31 to 1.02 s |
+| One that is kept | 2 to 5 ms |
+
+- **Better.** A manga can be sent to somebody who has no account. A private manga by its normal address answers a stranger like one that does not exist, to the byte.
+- **The same.** The pages of the manga and what they cost.
+- **Worse.** The Share button adds 2.0 to 2.4 kB to each page that has one. (On the shelf, the book page and the reader other changes of this step took more away.)
+  The server draws pictures now: one at a time, with up to 0.6 GB of memory while it does, and it keeps up to 200 MB of them.
+- **Not measured.** What the real chat apps show, and the time on the live server: both are steps of
+  [`docs/v0.4/STEP4-GO-LIVE.md`](v0.4/STEP4-GO-LIVE.md). Safari on a real phone (its engine, WebKit 26, was looked at on a Mac in two phone sizes).
 
 ## Details by book
 

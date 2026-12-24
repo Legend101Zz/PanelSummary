@@ -588,12 +588,16 @@ def test_what_differs_from_person_to_person(monkeypatch, tmp_path):
                 assert answer.headers["cache-control"] == "private, no-cache"  # as a page picture: no shared cache keeps it
                 assert "cookie" in answer.headers["vary"].lower()
                 seen[name] = answer.json()
-        told = {name: [(item.pop("title"), item.pop("mine")) for item in answer["items"]] for name, answer in seen.items()}
+        # the third: how others read the title. It is there only for who may edit the book.
+        told = {
+            name: [(item.pop("title"), item.pop("mine"), item.pop("title_for_others", "not told")) for item in answer["items"]]
+            for name, answer in seen.items()
+        }
         assert told == {
-            "guest": [("Untitled book", False), ("A title", False)],
-            "reader": [("Untitled book", False), ("A title", True)],
-            "writer": [("sample reader cv", True), ("A title", False)],
-            "site owner": [("sample reader cv", False), ("A title", False)],
+            "guest": [("Untitled book", False, "not told"), ("A title", False, "not told")],
+            "reader": [("Untitled book", False, "not told"), ("A title", True, "A title")],
+            "writer": [("sample reader cv", True, "Untitled book"), ("A title", False, "not told")],
+            "site owner": [("sample reader cv", False, "Untitled book"), ("A title", False, "A title")],
         }
         assert all(answer == seen["guest"] for answer in seen.values())
 

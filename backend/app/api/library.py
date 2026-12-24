@@ -62,7 +62,7 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User], 
     is_sample = access.is_sample_book(book, owner)
     return {
         "id": str(book.id),
-        "title": access.shown_title(book, viewer),
+        **access.told_titles(book, viewer),
         "author": book.author,
         "status": book.status,
         # What went wrong reading the PDF is for the people who may edit the book; the field stays, empty.
@@ -92,6 +92,14 @@ def book_view(book: LibraryBook, viewer: Optional[User], owner: Optional[User], 
         # The secret link is for who has the book. Nobody else is told that there is such a thing: the field is not there.
         **({"link": book.share_link} if access.owns(book, viewer) else {}),
     }
+
+
+# What no page of a secret link shows, so it is not told to who has only the link: the PDF's numbers, the names of all its
+# sections and the day it was added. The shape of the answer stays.
+_NOT_BY_LINK = {
+    "page_count": 0, "word_count": 0, "section_count": 0, "parser": "", "parse_job_id": None, "created_at": "",
+    "sections": [], "page_words": [],
+}  # fmt: skip
 
 
 async def owners_of(books: list[LibraryBook]) -> dict[str, User]:
@@ -295,6 +303,8 @@ async def get_book(
     book = await access.book_for_read(book_id, user, link)
     owner = (await owners_of([book])).get(book.owner_id or "")
     view = book_view(book, user, owner, saved=await _is_saved(book, user))
+    if access.only_by_link(book, user):
+        return view | _NOT_BY_LINK
     source = await BookSource.find_one(BookSource.book_id == str(book.id))
     view["sections"] = (
         [
