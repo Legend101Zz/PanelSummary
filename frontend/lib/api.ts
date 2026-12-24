@@ -832,6 +832,12 @@ export const editionShown = <E extends Pick<Edition, "id" | "pages_accepted">>(e
 export const isDrawn = (pages: Pick<EditionPageSummary, "page_number" | "status">[], page: number): boolean => pages.some((p) => p.page_number === page && p.status === "accepted");
 /** Whether a link to this manga may name this edition (`?part=`): it is one of this very manga, and its first page is drawn. The picture has the same rule (`is_a_part`, backend/app/cards.py). */
 export const isPartOf = ({ book_id, pages }: Pick<EditionDetail, "book_id" | "pages">, bookId: string): boolean => book_id === bookId && isDrawn(pages, 1);
+/**
+ * The part that a link names when somebody shares this one: this one when its first page is drawn, else the one that others see now, or none. With a part
+ * that has no first page yet the link would open another one today, and this one later. A link that was sent stays what it was.
+ */
+export const partToShare = (edition: Pick<EditionDetail, "id" | "pages"> | null, book: Pick<BookAccess, "feed_edition_id"> | null): string | null =>
+  edition && isDrawn(edition.pages, 1) ? edition.id : (book?.feed_edition_id ?? null);
 
 // ---------------------------------------------------------------------------
 // Server status (GET /status). Never holds a key, a token or a database URL.

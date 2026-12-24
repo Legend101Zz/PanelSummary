@@ -75,6 +75,33 @@ describe("Share on the book page", () => {
     }
   });
 
+  describe("a newest part without its first page: the link names the part that others see, and stays with it", () => {
+    const newest = (status: string, pages: PageStatus[]) => ({ ...edition(status, pages), id: "e2" });
+    const theirs = { mine: false, can_edit: false, can_make: false, can_see_source: false };
+
+    it.each([
+      ["stopped before any page", newest("cancelled", ["pending", "pending"])],
+      ["stopped with a later page", newest("cancelled", ["pending", "accepted"])],
+      ["finished, the first page missing", newest("completed_with_failures", ["failed", "accepted"])],
+      ["its first page is drawn once more", newest("complete", ["drawing", "accepted"])],
+    ])("the maker, %s", async (_, e) => {
+      for (const visibility of ["public", "private"] as const) expect((await open(book({ visibility }), e)).share()!.part, visibility).toBe("e1");
+      expect((await open(book({ feed_edition_id: null }), e)).share()!.part).toBeNull();
+    });
+
+    it("a visitor, stopped with a later page", async () => {
+      expect((await open(book(theirs), newest("cancelled", ["pending", "accepted"]), null)).share()!.part).toBe("e1");
+    });
+
+    it("while it is being drawn the page has no Share before that page is there, and then it names this part", async () => {
+      for (const [over, role] of [[{}, "member"], [theirs, null]] as const) {
+        expect((await open(book(over), newest("drawing", ["drawing", "accepted"]), role)).share()).toBeUndefined();
+      }
+      expect((await open(book(theirs), newest("drawing", ["accepted", "drawing"]), null)).share()!.part).toBe("e2");
+      expect((await open(book(), newest("cancelled", ["accepted", "pending"]))).share()!.part).toBe("e2");
+    });
+  });
+
   it("the paid button of a manga with pages missing never has it at its side, where it would take its place", async () => {
     const s = await open(book(), edition("completed_with_failures", ["accepted", "failed"]));
     const html = renderToStaticMarkup(createElement(MeContext.Provider, { value: me("member") }, createElement(RunPanel, s.props(RunPanel) as RunPanelProps)));

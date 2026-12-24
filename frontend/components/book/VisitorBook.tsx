@@ -2,7 +2,7 @@
 
 import { useRef, useState, type ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
-import { isActive } from "@/lib/api";
+import { isActive, partToShare } from "@/lib/api";
 import { failedReason, readButton, stageLine, stoppedLine } from "@/lib/words";
 import { ShareButton, canShare } from "@/components/share/ShareButton";
 import { BookIcon, Button, Notice, StopIcon } from "@/components/ui";
@@ -115,7 +115,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
             <Button variant="primary" size="lg" href={href} iconStart={<BookIcon size={22} />}>
               {label}
             </Button>
-            {hadShare.current ? <ShareButton book={book} part={edition?.id ?? null} size="lg" onChange={onShare} className={sharable ? undefined : styles.unseen} /> : null}
+            {hadShare.current ? <ShareButton book={book} part={partToShare(edition, book)} size="lg" onChange={onShare} className={sharable ? undefined : styles.unseen} /> : null}
           </div>
         ) : null}
         {canRead && hint ? <p className={styles.soft}>{hint}</p> : null}

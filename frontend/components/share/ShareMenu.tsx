@@ -40,12 +40,12 @@ const COPIED_MS = 2400;
 const REFUSED_MS = 8000;
 
 /** What the menu has to know of a manga: a book of the API is one. */
-export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_handle" | "visibility" | "mine" | "feed_edition_id" | "turning" | "title_for_others"> & Partial<Pick<BookDetail, "can_edit">>;
+export type ShareSubject = Pick<BookDetail, "id" | "title" | "author" | "owner_handle" | "visibility" | "mine" | "turning" | "title_for_others"> & Partial<Pick<BookDetail, "can_edit">>;
 
 export interface ShareMenuProps {
   /** As the page behind has it now: it can become private, or public, while the menu is open. */
   book: ShareSubject;
-  /** The part of it (the edition) that was on the screen: every address and picture here names it. */
+  /** The part of it (the edition) that every address and picture here names (partToShare). */
   part: string | null;
   /** The page that was on the screen. */
   page?: number;
@@ -186,7 +186,7 @@ export function ShareMenu({ book, part, page, onClose, onChange, returnFocusTo, 
                 <b>{SHARE_MENU.private}</b> {own ? SHARE_MENU.privateLineSiteOwner : SHARE_MENU.privateLine}
               </p>
             </div>
-            {now.at === "asking" ? preview(undefined) : now.at === "on" ? preview(now.card && linkCardPath(now.card, part)) : preview(null, [part, book.feed_edition_id])}
+            {now.at === "asking" ? preview(undefined) : now.at === "on" ? preview(now.card && linkCardPath(now.card, part)) : preview(null, part)}
             <div className={styles.room} aria-busy={now.at === "asking" || undefined}>
               {now.at === "on" ? (
                 linked(now.link)
@@ -250,8 +250,8 @@ function Choice({ icon: Icon, on, choose, children }: { icon: ComponentType<Icon
 export interface PreviewProps {
   /** The picture. undefined: which it is, is not known yet; null: there is none, or nobody could say. */
   src: string | null | undefined;
-  /** Where there is no link yet, and so no picture: the first page of the first of these editions that has one stands there. Never for a picture that was refused: the chat will not have it either. */
-  instead?: (string | null | undefined)[];
+  /** Where there is no link yet, and so no picture: the first page of this edition stands there. Never for a picture that was refused: the chat will not have it either. */
+  instead?: string | null;
   /** null: nobody has said what others read. */
   title: string | null;
   page: number;
@@ -262,19 +262,15 @@ export interface PreviewProps {
 export function Preview({ src, instead, title, page, line }: PreviewProps) {
   const [state, setState] = useState<"loading" | "here" | "none">(src === null ? "none" : "loading");
   const [art, setArt] = useState<string | null>(null);
-  const editions = instead?.filter(Boolean).join();
   useEffect(() => {
-    if (!editions) return;
+    if (!instead) return;
     let left = false;
-    (async () => {
-      for (const edition of editions.split(",")) {
-        const first = await loadPage(edition, 1).catch(() => null);
-        if (left) return;
-        if (first?.svg) return setArt(first.svg);
-      }
-    })();
+    loadPage(instead, 1).then(
+      (first) => left || setArt(first.svg),
+      () => undefined,
+    );
     return () => void (left = true);
-  }, [editions]);
+  }, [instead]);
   return (
     <figure aria-label={SHARE_MENU.preview} className={styles.preview}>
       <div className={styles.picture}>
@@ -283,7 +279,7 @@ export function Preview({ src, instead, title, page, line }: PreviewProps) {
           // eslint-disable-next-line @next/next/no-img-element
           <img src={src} alt="" width={1200} height={630} className={styles.fill} data-here={state === "here" || undefined} onLoad={() => setState("here")} onError={() => setState("none")} />
         ) : null}
-        {state !== "none" ? null : !instead ? <p className={styles.noPicture}>{SHARE_MENU.noPicture}</p> : art ? <SvgPage svg={art} decorative className={styles.fill} /> : null}
+        {state !== "none" ? null : instead === undefined ? <p className={styles.noPicture}>{SHARE_MENU.noPicture}</p> : art ? <SvgPage svg={art} decorative className={styles.fill} /> : null}
       </div>
       <figcaption>
         {title ? (

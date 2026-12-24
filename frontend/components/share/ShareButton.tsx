@@ -24,8 +24,8 @@ export const canShare = (book: Pick<BookAccess, "visibility" | "mine" | "undrawn
   FEATURES.share && !!book && !book.undrawn && !book.hidden && ((book.turning ?? book.visibility) === "public" || book.mine);
 
 /**
- * The menu for a button: what to do on a press, what loads the menu ahead, and the menu itself. The part and the page of a manga that it shares are the
- * ones that were on the screen at the press; the manga is as the page around the button has it now.
+ * The menu for a button: what to do on a press, what loads the menu ahead, and the menu itself. The part and the page of a manga that it shares are those
+ * of the press; the manga is as the page around the button has it now.
  */
 export function useShare(book: ShareSubject, part: string | null, page?: number, onChange?: () => void) {
   const [state, setState] = useState<"rest" | "loading" | "failed">("rest");
@@ -65,7 +65,7 @@ export function useShare(book: ShareSubject, part: string | null, page?: number,
 
 export interface ShareButtonProps extends Pick<ButtonProps, "size" | "fullWidth"> {
   book: ShareSubject;
-  /** The part of the manga (the edition) that is on the screen: the link opens this one. null: not known yet. */
+  /** The part of the manga (the edition) that the link opens: the one on the screen, once its first page is drawn (partToShare). null: not known, or none. */
   part: string | null;
   /** The page of it that is on the screen, where one is. */
   page?: number;

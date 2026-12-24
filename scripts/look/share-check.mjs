@@ -29,10 +29,11 @@
 //   still     in Chrome: nothing moves when it is decided who is looking, for a guest, a member and the maker, wide and phone, also when the book answers late
 //   address   in Chrome: the address follows the page in the same entry of the history, and keeps the part that it names; Back and a reload open that page of it
 //   menu      in Chrome: the share menu, when the build has FEATURES.share on (else that there is no Share button anywhere). Who has the button; that the menu is
-//             loaded when somebody goes for it, and asks nobody but the site; that every address in it names the part on the screen; the picture that is slow, or
-//             does not come; copying, also when the browser refuses; the line beside Keep private while nobody knows whether there is a link; a secret link that is
-//             made and turned off, with answers that are lost or refused and a session that has ended; a manga that becomes private or public, and a link that ends,
-//             while it is open; keys, wheel and finger over it; every size, also low windows, a title of 300 letters and doubled text; and that nothing moves
+//             loaded when somebody goes for it, and asks nobody but the site; that every address in it names the part on the screen, or the one in the feed
+//             while that has no first page; the picture that is slow, or does not come; copying, also when the browser refuses; the line beside Keep private
+//             while nobody knows whether there is a link; a secret link that is made and turned off, with answers that are lost or refused and a session that
+//             has ended; a manga that becomes private or public, and a link that ends, while it is open; keys, wheel and finger over it; every size, also low
+//             windows, a title of 300 letters and doubled text; and that nothing moves
 //   shots     pictures, light and dark, wide and phone
 //
 // Last line: PASSED|FAILED: N ok, M failed. Pictures: <dir>
@@ -981,6 +982,7 @@ const parts = {
       ["the reader, another part than the one in the feed", `/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`, `/m/${PUBLIC}/3?part=${partOf(PUBLIC)}`],
       ["the reader, a part that does not count", `/m/${PUBLIC}/3?part=${partOf(PRIVATE)}`, `/m/${PUBLIC}/3?part=${editionOf(PUBLIC)}`],
       ["the reader at its old address", `/books/${PUBLIC}/read?edition=${partOf(PUBLIC)}&page=2`, `/m/${PUBLIC}/2?part=${partOf(PUBLIC)}`],
+      ["the reader, a newer part that has no first page yet", `/books/${REDRAWN}/read?edition=${NEWER}`, `/m/${REDRAWN}?part=${editionOf(REDRAWN)}`],
       ["the feed", `/feed?book=${PUBLIC}`, `/m/${PUBLIC}?part=${editionOf(PUBLIC)}`],
       ["the book page", `/books/${PUBLIC}`, `/m/${PUBLIC}?part=${editionOf(PUBLIC)}`],
     ]) {
@@ -997,7 +999,7 @@ const parts = {
       });
       // what a chat makes of the link: the picture that its page names
       const tags = tagsOf((await ask(got.link)).body);
-      check(got.link === wants && got.places.length === 4 && got.places.every((to) => to.includes(WEB.origin + wants)) && got.picture === tags["og:image"] && tags["og:url"] === WEB.origin + wants, `${name}: the link and the four places name the part (${got.link.replace(PUBLIC, "{book}").replace(partOf(PUBLIC), "{the other part}").replace(editionOf(PUBLIC), "{the part in the feed}")}), and the picture in the menu is the one that a chat gets`);
+      check(got.link === wants && got.places.length === 4 && got.places.every((to) => to.includes(WEB.origin + wants)) && got.picture === tags["og:image"] && tags["og:url"] === WEB.origin + wants, `${name}: the link and the four places name the part (${got.link.replace(/[0-9a-f]{24}/, "{book}").replace(partOf(PUBLIC), "{the other part}").replace(NEWER, "{the newer part}").replace(/[0-9a-f]{24}/, "{the part in the feed}")}), and the picture in the menu is the one that a chat gets`);
       await ctx.close();
     }
 

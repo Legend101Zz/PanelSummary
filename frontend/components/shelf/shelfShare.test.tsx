@@ -87,6 +87,18 @@ describe("Share on a picked-up volume", () => {
     expect(stopped.names()).toEqual(["Resume drawing", "Read the drawn pages", "Share"]);
   });
 
+  it("names the newest part once its first page is drawn, and until then the one that others see: a link that was sent stays what it was", async () => {
+    const newest = (status: string, page_one_ready?: boolean) => ({ latest_edition: { id: "e2", status, page_total: 10, pages_accepted: page_one_ready ? 1 : 0, page_one_ready } });
+    const named = async (over: object) => (await pick(book("drawing", over))).share()!.part;
+    for (const without of [newest("queued"), newest("drawing", false), newest("failed"), newest("cancelled", false), newest("awaiting_plan_review")]) {
+      expect(await named(without), without.latest_edition.status).toBe("e1");
+    }
+    expect(await named({ ...newest("failed"), feed_edition_id: null })).toBeNull();
+    // finished: the list has it in the feed. While it is drawn, its first page can be there before the list knows it
+    expect(await named({ ...newest("complete"), feed_edition_id: "e2" })).toBe("e2");
+    expect(await named(newest("drawing", true))).toBe("e2");
+  });
+
   it("has both titles from the list: the maker's and the one that others read", async () => {
     const s = await pick(book("complete", { title: "divorce papers final", title_for_others: "Untitled book" }));
     expect(s.share()!.book).toMatchObject({ title: "divorce papers final", title_for_others: "Untitled book", can_edit: true });

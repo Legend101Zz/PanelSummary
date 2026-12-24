@@ -416,7 +416,7 @@ node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,who,secr
   it is read, or an answer about it is late or lost; nothing moves when it is decided who is looking; the address follows the page and keeps the part, and Back
   opens it. `shots` takes the pictures.
 - `menu` is the share menu, in Chrome: who has a Share button; that its code comes with the first hover, focus or press; the link, the four addresses (read, never
-  opened) and the picture, which all name the part on the screen, also a slow or missing picture; copying; the line beside Keep private while nobody knows of a link; the secret link that is made and turned off, with answers that are lost, refused or very late; a manga that
+  opened) and the picture, which all name the part on the screen (while that has no first page: the one in the feed), also a slow or missing picture; copying; the line beside Keep private while nobody knows of a link; the secret link that is made and turned off, with answers that are lost, refused or very late; a manga that
   becomes private or public, and a link that ends, while the menu is open; keys, wheel and finger over the menu; and ten sizes with a long title and doubled text. It follows `FEATURES.share` of the site it stands beside: with it off, it checks that
   there is no Share button anywhere.
 

@@ -102,7 +102,36 @@ describe("Share in the reader", () => {
     Object.assign(server, { edition: edition([1]), undrawn: [1] });
     const other = open();
     await other.settle();
-    expect(other.bar()).toMatchObject({ seen: true, page: undefined, part: "e1" });
+    expect(other.bar()).toMatchObject({ seen: true, page: undefined });
+  });
+
+  it("of a newer part whose first page is not drawn, being drawn, stopped or finished, it names the part that others see: a link that was sent stays what it was", async () => {
+    server.query = "edition=e2&page=3";
+    for (const status of ["drawing", "cancelled", "completed_with_failures"]) {
+      Object.assign(server, { book: book({ mine: true }), edition: { ...edition([1]), id: "e2", status }, undrawn: [1] });
+      const s = open(undefined, MEMBER);
+      await s.settle();
+      expect(s.bar(), status).toMatchObject({ seen: true, page: undefined, part: "e1" });
+      await s.next();
+      // only a finished part has a FIN
+      if (status === "completed_with_failures") expect(s.fin()).toMatchObject({ part: "e1" });
+      else expect(s.fin(), status).toBeNull();
+      server.book = book({ mine: true, feed_edition_id: null });
+      const none = open(undefined, MEMBER);
+      await none.settle();
+      expect(none.bar()!.part, status).toBeNull();
+    }
+    Object.assign(server, { book: book({ mine: true }), edition: { ...edition([2]), id: "e2", status: "drawing" }, undrawn: [2] });
+    const drawn = open(undefined, MEMBER);
+    await drawn.settle();
+    expect(drawn.bar()).toMatchObject({ page: 3, part: "e2" });
+  });
+
+  it("before the part that is open is here, nobody knows of its first page: the link names the one that others see", async () => {
+    Object.assign(server, { edition: new Promise(() => {}), query: "edition=e2&page=2" });
+    const s = open();
+    await s.settle();
+    expect(s.bar()).toMatchObject({ seen: true, page: undefined, part: "e1" });
   });
 
   it("holds its place before the book is known, and where there is nothing to share", async () => {
