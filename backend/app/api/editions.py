@@ -376,6 +376,11 @@ def edition_view(edition: Edition, *, full: bool, site_owner: bool = False) -> d
     }
 
 
+# What no page of a secret link shows, so it is not told to who has only the link (``access.only_by_link``): what the manga
+# leaves out and why, which part of the book was chosen, and when. The shape of the answer stays, as with ``reduced``.
+_NOT_BY_LINK = {"coverage": {}, "scope": None, "created_at": "", "finished_at": None, "active_seconds": None}
+
+
 async def _stopped_meanwhile() -> str:
     return _STOPPED_MEANWHILE
 
@@ -500,8 +505,9 @@ async def list_editions(
 ) -> list[dict]:
     book = await access.book_for_read(book_id, user, link)
     full, site_owner = access.can_edit(book, user), access.is_site_owner(user)
+    less = _NOT_BY_LINK if access.only_by_link(book, user) else {}
     editions = await Edition.find(Edition.book_id == book_id).sort("-created_at").to_list()
-    return [edition_view(e, full=full, site_owner=site_owner) for e in editions]
+    return [edition_view(e, full=full, site_owner=site_owner) | less for e in editions]
 
 
 @router.get("/editions/{edition_id}")
@@ -509,12 +515,15 @@ async def get_edition(
     edition_id: str, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
 ) -> dict:
     edition, book = await access.edition_for_read(edition_id, user, link)
-    full = access.can_edit(book, user)
+    full, by_link = access.can_edit(book, user), access.only_by_link(book, user)
     pages = await EditionPage.find(EditionPage.edition_id == edition_id).sort("+page_number").to_list()
     site_owner = access.is_site_owner(user)
     view = edition_view(edition, full=full, site_owner=site_owner)
     job = await _job_of(edition.job_id)
     view["job"] = None if job is None else _job_dict(job, full=full, site_owner=site_owner)
+    if by_link:
+        view |= _NOT_BY_LINK
+        view["job"] = job and view["job"] | {"created_at": "", "finished_at": None}
     view["queue"] = await _queue(job) if full else None
     view["go_on"] = await go_on_view(edition, book, user, standing_of(user)) if user is not None else None
     view["go_on_lanes"] = await go_on_lanes(edition, book, user) if user is not None else None
@@ -524,7 +533,7 @@ async def get_edition(
             "section_id": p.section_id,
             "status": p.status,
             "attempts": p.attempts,
-            "beat": p.beat,
+            "beat": "" if by_link else p.beat,
             "error": (_told_page_error(p, edition, full=full, site_owner=site_owner) or {}).get("message"),
         }
         for p in pages
@@ -545,9 +554,13 @@ async def get_edition(
             # D30: what no item of the vocabulary fit, drawn as a stand-in. Empty for most books.
             "stand_ins": stand_ins(u),
         }
+        if by_link:  # the names of the parts that have pages, for the list of all pages, and nothing else of the notes
+            with_pages = {p.section_id for p in pages}
+            sections = [s for s in view["book"]["sections"] if s["id"] in with_pages]
+            view["book"] = {"title": None, "author": None, "logline": None, "kind": None, "sections": sections, "cast": [], "stand_ins": []}
         # The claim text behind the coverage lists and the plan review. A long book has many claims,
         # so they are sent only when there is something to show them for.
-        if edition.coverage or waiting:
+        elif edition.coverage or waiting:
             view["book"]["claims"] = [
                 {"id": c["id"], "text": c.get("text", ""), "importance": c.get("importance"), "section_id": c.get("section_id")}
                 for c in u.get("claims", [])
@@ -556,7 +569,7 @@ async def get_edition(
     # What the plan leaves out, for the review screen: only while the plan waits.
     view["plan_omitted"] = (
         [{"claim": o.get("claim"), "reason": o.get("reason", "")} for o in (plan.content.get("omitted") or [])]
-        if waiting and plan is not None
+        if waiting and plan is not None and not by_link
         else None
     )
     return view
@@ -567,7 +580,7 @@ async def get_page(
     edition_id: str, page_number: int, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
 ) -> dict:
     edition, book = await access.edition_for_read(edition_id, user, link)
-    full = access.can_edit(book, user)
+    full, by_link = access.can_edit(book, user), access.only_by_link(book, user)
     page = await EditionPage.find_one(EditionPage.edition_id == edition_id, EditionPage.page_number == page_number)
     if page is None:
         raise HTTPException(status_code=404, detail="Page not found")
@@ -585,7 +598,7 @@ async def get_page(
         "page_number": page.page_number,
         "section_id": page.section_id,
         "status": page.status,
-        "beat": page.beat,
+        "beat": "" if by_link else page.beat,
         "svg": page.svg if page.status == "accepted" else None,
         "svg_hash": page.svg_hash,
         "renderer_version": page.renderer_version,

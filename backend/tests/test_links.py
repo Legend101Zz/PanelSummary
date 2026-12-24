@@ -16,6 +16,7 @@ import logging
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -307,7 +308,8 @@ def test_a_link_tells_what_a_guest_is_told_of_a_public_manga(monkeypatch, tmp_pa
 
         writer, reader = await _maker("writer"), await _maker("reader")
         secret = "nobody else reads this"
-        book = await _private(writer, title=secret, title_from_file=True, error=secret, original_filename=f"{secret}.pdf")
+        day = datetime(2025, 3, 4, tzinfo=timezone.utc)
+        book = await _private(writer, created_at=day, parser="a", parse_job_id="b", title=secret, title_from_file=True, error=secret, original_filename=f"{secret}.pdf")
         book_id, edition_id = str(book.id), book.feed_edition_id
         job = GenerationJob(
             kind="generate", book_id=book_id, edition_id=edition_id, status="failed", message=secret, error=secret,
@@ -315,15 +317,29 @@ def test_a_link_tells_what_a_guest_is_told_of_a_public_manga(monkeypatch, tmp_pa
         )  # fmt: skip
         await job.insert()
         section = {"id": "s1", "title": "One", "page_start": 1, "page_end": 1, "word_count": 3, "text": secret}
+        not_drawn = {**section, "id": "s2", "title": "A chapter that is not drawn"}
         units = [{"id": "s1u1", "section_id": "s1", "text": secret, "page_start": 1, "page_end": 1, "word_count": 3}]
-        await BookSource(book_id=book_id, parser="test", content_hash="c", sections=[section], units=units).insert()
+        await BookSource(book_id=book_id, parser="test", content_hash="c", sections=[section, not_drawn], units=units).insert()
         fields = {
             "status": "failed", "job_id": str(job.id), "error": secret, "totals": Totals(calls=3, cost_usd=0.5).model_dump(),
             "policy": {"harness": secret}, "provider_stop": {"code": "limit", "message": secret, "stage": "drawing"},
-            "lane": "free", "own_key_cost_usd": 0.5, "started_by": str(writer.id),
+            "lane": "free", "own_key_cost_usd": 0.5, "started_by": str(writer.id), "active_seconds": 61.0,
+            "scope": {"section_ids": ["s1"]}, "created_at": day, "finished_at": day,
+            "coverage": {"claims_total": 2, "omitted_by_plan": [{"claim": "c2", "reason": "why it is left out"}]},
         }  # fmt: skip
         await Edition.get_motor_collection().update_one({"_id": ObjectId(edition_id)}, {"$set": fields})
-        notes = {"title": secret, "author": "A. Writer", "claims": [{"id": "c1", "text": "a claim"}], "sections": [], "cast": []}
+        notes = {
+            "title": secret, "author": "A. Writer", "logline": "the story in one line", "kind": "a diary",
+            "claims": [{"id": "c1", "text": "a claim"}, {"id": "c2", "text": "a point that is left out"}],
+            "sections": [{"id": "s1", "title": "One"}, {"id": "s2", "title": "A chapter that is not drawn"}],
+            "cast": [{"id": "p1", "name": "Somebody of the book"}],
+        }  # fmt: skip
+        only_when_public = [
+            "why it is left out", "a point that is left out", "the story in one line", "a diary", "A chapter that is not drawn",
+            "Somebody of the book", "what the page tells", "2025-03-04",
+        ]  # fmt: skip
+        page_1 = {"beat": "what the page tells", "claims": ["c1"]}
+        await EditionPage.get_motor_collection().update_one({"edition_id": edition_id, "page_number": 1}, {"$set": page_1})
         await EditionArtifact(edition_id=edition_id, kind="understanding", schema_id="s", content=notes, content_hash="h", receipt={"x": secret}).insert()
         failed = {"code": "x", "message": secret}
         await EditionPage(edition_id=edition_id, page_number=2, section_id="s1", status="failed", error=failed, receipts=[{"x": secret}]).insert()
@@ -342,14 +358,95 @@ def test_a_link_tells_what_a_guest_is_told_of_a_public_manga(monkeypatch, tmp_pa
             view, (edition,), whole, *_ = with_the_link
             assert (view["title"], view["error"], view["visibility"]) == ("Untitled book", None, "private")
             assert not any(view[may] for may in ("mine", "can_edit", "can_make", "can_see_source", "saved", "hidden"))
-            assert "link" not in view and "can_remove" not in view
+            assert not {"link", "can_remove", "title_for_others"} & set(view)
+            words = json.dumps(with_the_link)
+            assert [one for one in only_when_public if one in words] == []
+            # what the page of a link shows: the notes of a page in "Sources", and the names of the parts that have pages
+            assert [claim["text"] for claim in with_the_link[3]["claim_details"]] == ["a claim"]
+            assert whole["book"]["sections"] == [{"id": "s1", "title": "One"}]
             for one in (edition, whole):
                 assert one["reduced"] is True and one["totals"]["cost_usd"] == 0 and one["policy"] == {}
             assert whole["job"]["reduced"] is True and whole["job"]["events"] == []
             await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"visibility": "public"}})
             as_public = await told(guest, None)
-            assert as_public[0].pop("visibility") == "public" and with_the_link[0].pop("visibility") == "private"
-            assert as_public == with_the_link
+            words = json.dumps(as_public)
+            assert [one for one in only_when_public if one not in words] == [] and secret not in words
+            assert await told(guest, link) == as_public  # public by itself, so the link takes nothing away
+
+            def other(a, b) -> set[str]:
+                assert set(a) >= set(b), set(b) - set(a)  # the same shape, but for the claims, which are not always there
+                return {name for name in a if a[name] != b.get(name)}
+
+            dates = {"coverage", "scope", "created_at", "finished_at", "active_seconds"}
+            assert other(as_public[0], view) == {
+                "visibility", "page_count", "word_count", "section_count", "parser", "parse_job_id", "created_at", "sections", "page_words",
+            }  # fmt: skip
+            assert other(as_public[1][0], edition) == dates and other(as_public[2], whole) == dates | {"book", "job", "pages"}
+            assert other(as_public[2]["job"], whole["job"]) == {"created_at"}
+            assert other(as_public[3], with_the_link[3]) == {"beat"} and as_public[4] == with_the_link[4]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+@pytest.mark.parametrize("who", ["the maker", "the site owner"])
+def test_who_may_read_without_the_link_is_told_all_with_it(monkeypatch, tmp_path, who):
+    async def scenario():
+        from app.documents import Edition, EditionArtifact
+
+        writer = await _maker("writer")
+        book = await _private(writer)
+        omitted = {"coverage": {"omitted_by_plan": [{"claim": "c1", "reason": "why"}]}}
+        await Edition.get_motor_collection().update_one({"_id": ObjectId(book.feed_edition_id)}, {"$set": omitted})
+        notes = {"title": "T", "logline": "in one line", "claims": [{"id": "c1", "text": "left out"}], "sections": [], "cast": []}
+        await EditionArtifact(edition_id=book.feed_edition_id, kind="understanding", schema_id="s", content=notes, content_hash="h", receipt={}).insert()
+        link = await _link(writer, book)
+        async with await _as(writer if who == "the maker" else await make_user("owner")) as api:
+            with_it, without = [[a.json() for a in (await _five(api, str(book.id), book.feed_edition_id, sent))[:4]] for sent in (link, None)]
+        assert with_it == without and with_it[0]["word_count"] == book.word_count > 0 and with_it[1][0]["coverage"] == omitted["coverage"]
+        assert with_it[2]["book"]["logline"] == "in one line" and with_it[2]["book"]["claims"][0]["text"] == "left out"
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_plan_that_waits_for_its_maker_is_not_told_with_a_link(monkeypatch, tmp_path):
+    """A later part, of which only the plan is there: a link opens every edition of its book."""
+
+    async def scenario():
+        from app.documents import EditionArtifact
+
+        writer = await _maker("writer")
+        book = await _private(writer)
+        waits = await _edition(book, "awaiting_plan_review", {})
+        notes = {"title": "T", "claims": [{"id": "c1", "text": "left out"}], "sections": [], "cast": []}
+        for kind, content in (("understanding", notes), ("plan", {"omitted": [{"claim": "c1", "reason": "why"}]})):
+            await EditionArtifact(edition_id=waits, kind=kind, schema_id="s", content=content, content_hash="h", receipt={}).insert()
+        link = await _link(writer, book)
+        async with await _as(None) as guest, await _as(writer) as maker:
+            told, own = [(await api.get(f"/editions/{waits}", headers=_with(link))).json() for api in (guest, maker)]
+        assert own["plan_omitted"] == [{"claim": "c1", "reason": "why"}] and own["book"]["claims"][0]["text"] == "left out"
+        assert told["plan_omitted"] is None and "claims" not in told["book"]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_a_link_opens_what_is_drawn_later_too(monkeypatch, tmp_path):
+    """The Privacy page says so."""
+
+    async def scenario():
+        from app.documents import LibraryBook
+
+        writer = await _maker("writer")
+        book = await _private(writer)
+        first, link = book.feed_edition_id, await _link(writer, book)
+        later = await _edition(book)
+        await LibraryBook.get_motor_collection().update_one({"_id": book.id}, {"$set": {"feed_edition_id": later}})
+        async with await _as(None) as guest:
+            answers = [(await _five(guest, str(book.id), one, link))[:4] for one in (first, later)]
+        assert all(answer.status_code == 200 for four in answers for answer in four)
+        assert answers[0][0].json()["feed_edition_id"] == later and {one["id"] for one in answers[0][1].json()} == {first, later}
 
     _run(monkeypatch, tmp_path, scenario)
 

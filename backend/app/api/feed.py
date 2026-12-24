@@ -123,7 +123,7 @@ def _item(manga: _Manga, viewer: Optional[User], saved: set[str]) -> dict:
     return {
         "book_id": str(book.id),
         "edition_id": book.feed_edition_id,
-        "title": access.shown_title(book, viewer),
+        **access.told_titles(book, viewer),
         "author": book.author,
         "owner_handle": manga.owner.handle,
         "pages": manga.pages,  # the numbers of those that are drawn

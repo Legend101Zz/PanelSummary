@@ -612,6 +612,16 @@ def test_book_view_for_each_viewer(monkeypatch, tmp_path):
             assert book_view(hidden, people[who], people["writer"])["hidden"] is told, who
             assert book_view(public, people[who], people["writer"])["hidden"] is False, who
             assert view(hidden, who)["visibility"] == "private", who
+        # how others read the title, for what the people who may edit the book hand to others; nobody else is told that there is a difference
+        from_the_file = _book(people["writer"], "public", title="cv of somebody", title_from_file=True)
+        for who, title, for_others in (
+            ("guest", "Untitled book", None), ("other", "Untitled book", None),
+            ("writer", "cv of somebody", "Untitled book"), ("site_owner", "cv of somebody", "Untitled book"),
+        ):  # fmt: skip
+            said = book_view(from_the_file, people[who], people["writer"])
+            assert (said["title"], said.get("title_for_others")) == (title, for_others), who
+            assert ("title_for_others" in said) is (for_others is not None), who
+        assert book_view(public, people["writer"], people["writer"])["title_for_others"] == public.title
         # "visibility" is what the switch says, also as long as nobody else sees the book: "undrawn" tells that
         for switch in ("public", "private"):
             for feed_at in (None, DRAWN):
