@@ -244,8 +244,8 @@ describe("PickedVolume for a reader of someone else's book", () => {
     expect(html).not.toContain("Keep private");
     expect(html).not.toContain('role="switch"');
     expect(html).not.toContain("PDF page");
-    // the only buttons are Put back
-    expect([...html.matchAll(/<button\b[^>]*>/g)]).toHaveLength(1);
+    // the only buttons are Put back and Share
+    expect([...html.matchAll(/<button\b(?![^>]* aria-label="Share")[^>]*>/g)]).toHaveLength(1);
   });
 
   it("a finished volume offers Read and Book page; a stopped one the book page and says what can be read", () => {

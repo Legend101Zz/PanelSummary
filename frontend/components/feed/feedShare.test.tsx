@@ -1,0 +1,68 @@
+import type { ReactElement } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { FeedItem } from "@/lib/api";
+import { FEATURES } from "@/lib/features";
+import { MeContext, type MeState } from "@/lib/me";
+import { addressed, emptyPage, stage } from "@/lib/testing/stage";
+import { ShareButton, type ShareButtonProps } from "@/components/share/ShareButton";
+import { FeedCard } from "./FeedCard";
+import { FeedScreen } from "./FeedScreen";
+
+// Share on the cards of the feed.
+const server = vi.hoisted(() => ({ items: [] as unknown[], asked: 0 }));
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams("") }));
+vi.mock("@/lib/features", async (original) => ({ FEATURES: { ...(await original<typeof import("@/lib/features")>()).FEATURES, share: true } }));
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
+  getFeed: async () => ({ items: server.items, next_cursor: null, has_newer: false }),
+  getBook: async () => void server.asked++,
+}));
+
+const item = (id: string, over: Partial<FeedItem> = {}): FeedItem => ({ book_id: id, edition_id: `e-${id}`, title: `Title ${id}`, author: "A. Writer", owner_handle: "writer", pages: [1, 2, 4], drawing: false, mine: false, saved: false, ...over });
+const ME: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
+
+async function open() {
+  const page = emptyPage({ window: addressed("/feed") });
+  vi.stubGlobal("window", page.window);
+  vi.stubGlobal("document", page.document);
+  const list = { scrollTop: 0, clientHeight: 800, scrollHeight: 4000, style: { setProperty: () => {} }, getBoundingClientRect: () => ({ height: 800 }), querySelectorAll: () => [], querySelector: () => ({ offsetTop: 0 }), addEventListener: () => {}, removeEventListener: () => {} };
+  const s = stage(FeedScreen, {}, [[MeContext, ME]], () => list);
+  await s.settle();
+  const card = (id: string) => s.all(FeedCard).map((c) => c.props as unknown as Parameters<typeof FeedCard>[0]).find((c) => c.item.book_id === id)!;
+  return { ...s, card, share: (id: string) => (card(id).share as ReactElement<ShareButtonProps> | null | undefined) ?? null };
+}
+
+beforeEach(() => {
+  server.items = [item("a"), item("b", { mine: true })];
+  server.asked = 0;
+  Object.assign(FEATURES, { share: true });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  return () => vi.unstubAllGlobals();
+});
+
+describe("Share on the cards of the feed", () => {
+  it("is of the manga on the card and the page that it stands on, on one's own too, and asks the server nothing", async () => {
+    const s = await open();
+    expect(s.share("a")!.type).toBe(ShareButton);
+    expect(s.share("a")!.props).toMatchObject({ page: 1, book: { id: "a", title: "Title a", author: "A. Writer", owner_handle: "writer", visibility: "public", feed_edition_id: "e-a" } });
+    s.card("a").onPage(4);
+    s.draw();
+    expect(s.share("a")!.props.page).toBe(4);
+    expect(s.share("b")!.props).toMatchObject({ page: 1, book: { id: "b" } });
+    expect(server.asked).toBe(0);
+  });
+
+  it("stands between Save and the menu", async () => {
+    const s = await open();
+    const card = stage(FeedCard, { ...s.card("a"), save: "SAVE", share: "SHARE", menu: "MENU" }, [[MeContext, ME]]);
+    const more = card.all("div").find((d) => JSON.stringify(d.props.children) === JSON.stringify(["SAVE", "SHARE", "MENU"]));
+    expect(more).toBeTruthy();
+  });
+
+  it("is not there while sharing is off", async () => {
+    Object.assign(FEATURES, { share: false });
+    expect((await open()).share("a")).toBeNull();
+  });
+});

@@ -7,7 +7,8 @@
 // aria-controls="source-drawer" and #source-drawer; the drawer opens, Esc closes it and focus is back on the button; the Page / Panels
 // switch; the bars' targets are 44 px; no orange in the reader except FIN's one control. FIN: Next on the last stop (the key and the
 // button) shows it exactly when the edition is complete or completed_with_failures (the state is read from the API), with the heading,
-// "You read all N pages.", one orange control "Book page" to /books/{id}, a "My shelf" link to /, none of Share, Save, Next manga;
+// "You read all N pages.", one orange control "Book page" to /books/{id}, a "My shelf" link to /, neither Save nor Next manga, and
+// Share once in the bar and once in FIN when the site has it (FEATURES.share), else nowhere;
 // focus on the heading; the URL does not change; Previous (key and button) returns to the last page. A stopped edition (cancelled,
 // provider-stop, drawing) shows no FIN, and Next on its last drawn page does what it did. The manga page's own paper is the same
 // in light and dark. With --reduced the FIN animation is the fade.
@@ -30,7 +31,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { errorBlock, launchChrome, untilClosed } from "./kit.mjs";
+import { errorBlock, launchChrome, sharingIsOn, untilClosed } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -285,7 +286,7 @@ async function measure(page) {
           focused: document.activeElement === h,
           anim: h ? getComputedStyle(h).animationName : "",
           links: Array.from(sec.querySelectorAll("a")).map((a) => ({ text: a.textContent.trim(), href: a.getAttribute("href") })),
-          buttons: sec.querySelectorAll("button").length,
+          buttons: Array.from(sec.querySelectorAll("button")).map((b) => b.getAttribute("aria-label") || b.textContent.trim()),
           text: sec.innerText,
           figure: !!sec.querySelector("figure") && visible(sec.querySelector("figure")),
         };
@@ -384,8 +385,10 @@ async function runFor(w, h, theme) {
         check(!/could not be drawn/.test(m.fin.text), `${tag}: FIN does not use the words of a failed page`);
         check(m.orange.length === 1 && m.orange[0].text === "Book page" && m.orange[0].href === `/books/${bookId}`, `${tag}: exactly one orange control, "Book page" to /books/{id} (${JSON.stringify(m.orange)})`);
         check(m.fin.links.some((l) => l.text === "My shelf" && l.href === "/shelf"), `${tag}: a "My shelf" link to /shelf`);
-        check(!/\b(Share|Save|Next manga)\b/.test(m.text), `${tag}: no Share, Save or Next manga anywhere`);
-        check(m.fin.buttons === 0, `${tag}: FIN holds no button`);
+        check(!/\b(Save|Next manga)\b/.test(m.text), `${tag}: no Save or Next manga anywhere`);
+        const shares = await page.locator('button[aria-label="Share"]:visible').count();
+        const wanted = sharingIsOn() ? ["Share"] : [];
+        check(shares === 2 * wanted.length && m.fin.buttons.join() === wanted.join(), `${tag}: ${wanted.length ? "Share in the bar and in FIN, which holds no other button" : "no Share anywhere, and FIN holds no button"} (${shares} in all; FIN: ${m.fin.buttons.join(", ") || "none"})`);
         check(m.retryCopies <= 1 && m.resumeCopies <= 1, `${tag}: still at most one copy of each paid control under FIN`);
         check(page.url() === url0, `${tag}: the URL did not change (${page.url()})`);
         check(/The end/.test(m.text) && m.sourcesBtn === null, `${tag}: the top bar reads "The end" with no Sources`);

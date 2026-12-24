@@ -14,7 +14,7 @@ import { SharedStrip } from "./SharedStrip";
 // The reader on a shared page: who shared it, the address, the ways out, and a secret link that goes with every question and can be turned off at any time.
 const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
 const B = "0123456789abcdef01234567";
-const server = vi.hoisted(() => ({ book: {} as unknown, editions: [] as unknown, edition: {} as unknown, whose: {} as unknown, asked: [] as string[], failed: [] as number[], query: "", held: null as Promise<void> | null }));
+const server = vi.hoisted(() => ({ book: {} as unknown, editions: [] as unknown, edition: {} as unknown, whose: {} as unknown, asked: [] as string[], failed: [] as number[], query: "", held: null as Promise<void> | null, heldList: null as Promise<void> | null }));
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(server.query), usePathname: () => window.location.pathname }));
 vi.mock("@/lib/hooks", async (original) => ({ ...(await original<typeof import("@/lib/hooks")>()), usePoll: () => undefined }));
@@ -31,7 +31,10 @@ vi.mock("@/lib/api", async (original) => {
         await server.held;
         return say(`book ${id}`, () => server.book);
       },
-      listEditions: () => say("editions", () => server.editions),
+      listEditions: async () => {
+        await server.heldList;
+        return say("editions", () => server.editions);
+      },
       getEdition: (id: string) => say(`edition ${id}`, () => server.edition),
       loadPage: (id: string, n: number) => say(`page ${id}:${n}`, () => ({ page_number: n, status: server.failed.includes(n) ? "failed" : "accepted", svg: `<svg id="p${n}"/>`, panels: [], error: null })),
     };
@@ -86,7 +89,7 @@ const open = (shared: SharedView | null = PUBLIC, person: MeState = GUEST) => {
 };
 
 beforeEach(() => {
-  Object.assign(server, { book: book(), editions: [{ id: "e1", pages_accepted: 4 }], edition: EDITION, whose: { book_id: B, card: "c4rd" }, asked: [], failed: [], query: "", held: null });
+  Object.assign(server, { book: book(), editions: [{ id: "e1", pages_accepted: 4 }], edition: EDITION, whose: { book_id: B, card: "c4rd" }, asked: [], failed: [], query: "", held: null, heldList: null });
   at(`/m/${B}`);
   return () => vi.unstubAllGlobals();
 });
@@ -148,6 +151,21 @@ describe("who shared it", () => {
     await s.prev();
     await s.prev();
     expect(s.strip()).toEqual(KNOWN);
+  });
+
+  it("the end of the manga is a turn too: one of a single page has no other", async () => {
+    server.edition = { ...EDITION, page_total: 1, pages: pages(1) };
+    let answer = () => {};
+    server.held = new Promise((r) => (answer = r));
+    const s = open({ ...PUBLIC, signedIn: true }, MEMBER);
+    await s.settle();
+    site.later(2000);
+    await s.settle();
+    answer();
+    await s.settle();
+    expect([s.seen(), s.strip(), s.props(CardMenu)]).toEqual([true, undefined, undefined]);
+    await s.next();
+    expect([!!s.props(Fin), s.strip(), s.props(CardMenu)?.bookId]).toEqual([true, KNOWN, B]);
   });
 
   it("and one that answered in time stays as it is", async () => {
@@ -260,6 +278,23 @@ describe("the page and the address of a public manga", () => {
       answer();
       await s.settle();
       expect(opened()).toEqual(["e9"]);
+    });
+
+    it("also on a slow line: the wait for the book begins when the list is there, so an answer that came before the list counts", async () => {
+      let bookIsHere = () => {};
+      let listIsHere = () => {};
+      server.held = new Promise((r) => (bookIsHere = r));
+      server.heldList = new Promise((r) => (listIsHere = r));
+      server.book = book({ feed_edition_id: "e1" });
+      const s = open();
+      await s.settle();
+      site.later(2000);
+      bookIsHere();
+      await s.settle();
+      expect(opened()).toEqual([]);
+      listIsHere();
+      await s.settle();
+      expect(opened()).toEqual(["e1"]);
     });
 
     it("the book page's reader still opens the newest of all, and waits for no book", async () => {

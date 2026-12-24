@@ -7,6 +7,8 @@ import { useReducedMotion } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
 import { keepMark, withoutMark } from "@/lib/pendingSave";
 import { FEED } from "@/lib/words";
+import { ShareButton, canShare } from "@/components/share/ShareButton";
+import type { ShareSubject } from "@/components/share/ShareMenu";
 import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/components/ui";
 import { CardMenu } from "./CardMenu";
 import { FeedCard } from "./FeedCard";
@@ -23,6 +25,9 @@ import styles from "./feed.module.css";
 
 /** The address follows the card and the page after this rest. */
 const REST_MS = 300;
+
+/** A card as the share menu wants it: what is in the feed is public. */
+const asShared = (item: FeedItem): ShareSubject => ({ id: item.book_id, title: item.title, author: item.author, owner_handle: item.owner_handle, visibility: "public", feed_edition_id: item.edition_id });
 
 /**
  * The feed: every public manga, one to a screen. The list scrolls in its own box and snaps to its slots, which are all as high as the box. The slots
@@ -219,6 +224,7 @@ export function FeedScreen() {
                       onChange={(saved) => keepSave(item.book_id, saved)}
                     />
                   }
+                  share={canShare({ visibility: "public", mine: item.mine }) ? <ShareButton book={asShared(item)} page={pageOf(item)} className={styles.share} /> : null}
                   menu={item.mine ? undefined : <CardMenu bookId={item.book_id} current={i === current} onGone={() => leave(item)} />}
                   next={items[i + 1] && !isGone(items[i + 1]) ? items[i + 1] : null}
                   onNext={next}

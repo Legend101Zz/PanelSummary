@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
-import { CloseIcon, IconButton } from "@/components/ui";
+import { CloseIcon, IconButton, cx } from "@/components/ui";
 import styles from "./Modal.module.css";
 
 const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
@@ -74,6 +74,8 @@ export interface ModalProps {
   closing?: boolean;
   /** Something is being taken away and cannot be stopped: Escape and the scrim do nothing and the Close button is off (it keeps its focus, as Button does). */
   busy?: boolean;
+  /** 600 px on a desktop, with no room around the children: they bring a head of their own, as high as the Close button in it, and the part that scrolls under it. */
+  wide?: boolean;
   children: ReactNode;
 }
 
@@ -83,7 +85,7 @@ export interface ModalProps {
  * to the control that opened it. When `closing` turns true all of that is undone at once and the dialog plays its exit (Modal.module.css);
  * when it turns false again, it is all done again. What stands in it is the children; `Modal.module.css` has the classes for a title, a text and a small line.
  */
-export function Modal({ label, describedBy, onClose, returnFocusTo = null, closing = false, busy = false, children }: ModalProps) {
+export function Modal({ label, describedBy, onClose, returnFocusTo = null, closing = false, busy = false, wide = false, children }: ModalProps) {
   const layerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
@@ -141,7 +143,7 @@ export function Modal({ label, describedBy, onClose, returnFocusTo = null, closi
       <div className={styles.scrim} aria-hidden="true" data-closing={closing ? "" : undefined} onClick={close} />
       <section
         ref={dialogRef}
-        className={styles.dialog}
+        className={cx(styles.dialog, wide && styles.wide)}
         role="dialog"
         aria-modal={closing ? undefined : true}
         data-account-modal=""

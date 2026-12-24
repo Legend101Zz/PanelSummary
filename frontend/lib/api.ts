@@ -96,6 +96,8 @@ export interface BookSection {
 export interface BookDetail extends Book, BookAccess {
   /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
   can_remove?: boolean;
+  /** Its secret link, or null when it has none. Told to its maker alone, never in a list. While the manga is public an older link still opens it. */
+  link?: string | null;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -591,6 +593,11 @@ export const getFeed = (opts: { cursor?: string; start?: string } = {}) => {
 };
 /** Keep a book private, or make it public again. Only its owner may. */
 export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
+/**
+ * Make the secret link of your own private manga, or turn it off; made again, it is the same as long as it is on. 409 when the manga is public, 404 when it is
+ * not there for you (any more), also when nobody is signed in. `card`: the address of its picture.
+ */
+export const setLink = (bookId: string, on: boolean) => post<{ link: string | null; card: string | null }>(`/books/${bookId}/link`, { on });
 /** Keep somebody else's public manga on your shelf, or take it off. 401 for a guest, 404 when it can't be read (any more), 409 for your own. Taking off always works. */
 export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolean }>(`/books/${bookId}/save`, { saved });
 

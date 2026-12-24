@@ -800,14 +800,15 @@ export default function BookPage() {
   const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
   const chosen = (visibility: "public" | "private") => {
     choices.current += 1;
-    setBook((b) => (b ? { ...b, visibility } : b));
+    setBook((b) => (b ? { ...b, visibility, link: visibility === "private" ? null : b.link } : b)); // the switch ends a secret link
     void loadBook(); // the site owner may have hidden it since: then there is no switch any more
   };
-  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
+  const seen = { ...book, undrawn };
+  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={seen} onChanged={chosen} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
-    return <VisitorBook {...waits} bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} removeBook={removeBook} />;
+    return <VisitorBook {...waits} bookId={bookId} book={seen} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} onShare={loadBook} removeBook={removeBook} />;
   }
 
   // ---- derived ---------------------------------------------------------------------
@@ -994,7 +995,7 @@ export default function BookPage() {
     body = (
       <RunPanel
         bookId={bookId}
-        book={book}
+        book={seen}
         edition={edition}
         state={runState}
         now={now}
@@ -1021,6 +1022,7 @@ export default function BookPage() {
         own={ownView}
         ways={ways}
         keepPrivate={keepPrivate}
+        onShare={loadBook}
       />
     );
   }
