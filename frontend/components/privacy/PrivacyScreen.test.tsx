@@ -24,7 +24,7 @@ describe("the Privacy page", () => {
   it("has one h1, Privacy, then the date it was last changed", () => {
     expect(headings(1)).toEqual(["Privacy"]);
     expect(html).toMatch(/<main id="main"/);
-    expect(html.indexOf("Last updated 24 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
+    expect(html.indexOf("Last updated 25 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
   });
 
   it("renders every section heading, in order, each labelling its section", () => {
@@ -143,7 +143,7 @@ describe("the Privacy page says what stays after an account is deleted", () => {
 
   it("names everything the browser keeps, what of it goes to the server, and what of it outlives the account", () => {
     expect(section("cookies")[2]).toBe(
-      "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, whether you want to review the plan before drawing, and whose key draws your manga, ours or your own, once you chose these in Settings. The last two go to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last, and goes back to our key for drawing. All the rest stays there, until you clear this site's data in your browser.",
+      "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, whether this browser has shown you the short film about how the site works, whether you want to review the plan before drawing, and whose key draws your manga, ours or your own, once you chose these in Settings. The last two go to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last, and goes back to our key for drawing. All the rest stays there, until you clear this site's data in your browser.",
     );
   });
 

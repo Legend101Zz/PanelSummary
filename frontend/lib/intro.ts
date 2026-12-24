@@ -1,0 +1,40 @@
+// The first-visit film (components/intro/Film.tsx): over which page it plays, and the one note that this browser keeps of it.
+// This is on every visit to the feed, so it stays small: the film itself is a file of its own.
+import type { MeState } from "./me";
+import { withoutMark } from "./pendingSave";
+
+export const INTRO_KEY = "ps-intro";
+const SEEN = "seen";
+
+/** Whether this browser has shown the film. A browser that does not let us look counts as one that has: it would play at every visit. */
+export function introSeen(): boolean {
+  try {
+    return window.localStorage.getItem(INTRO_KEY) === SEEN;
+  } catch {
+    return true;
+  }
+}
+
+/** Keep the note. False when the browser did not keep it: then the film does not play. */
+export function keepIntroSeen(): boolean {
+  try {
+    window.localStorage.setItem(INTRO_KEY, SEEN);
+    return window.localStorage.getItem(INTRO_KEY) === SEEN;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the server sent the person here after a sign-in, one that did not finish or one that began with Save. */
+function afterSignIn(loaded: string): boolean {
+  const address = loaded.split("#", 1)[0];
+  return withoutMark(address) !== address || new URLSearchParams(address.split("?")[1]).has("signin");
+}
+
+/**
+ * Whether the film plays over this page: for a visitor who has not seen it, over the feed with nothing else in the address. `loaded` is the address that the
+ * document was loaded with: SignInNotice and dropSave take their piece out of the address, and then it looks like any other visit.
+ */
+export function playsHere({ pathname, search, loaded, me, seen }: { pathname: string; search: string; loaded: string; me: Pick<MeState, "status" | "user">; seen: boolean }): boolean {
+  return !seen && me.status === "ready" && !me.user && pathname === "/feed" && search === "" && !afterSignIn(loaded);
+}
