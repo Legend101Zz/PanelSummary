@@ -39,16 +39,17 @@ more after the new release has started, for what the old one drew in between (ea
 step3 reads and writes the database directly and builds no index, so it can run beside either release. It never replaces a
 newer edition in the feed, so a second run changes only what the old release drew in between.
 
-names looks for books whose title or author stands on none of the first pages of the PDF (``sources/pdf_names.py``): earlier
-releases took both from the PDF's hidden data, where a computer writes its user and the name of a file. It reads each stored
-PDF again, one at a time, in the PDF process and with the limits of an upload. With ``--apply`` (or ``--write``) such a book
-gets the names that a new upload of its PDF would get, or none: in its row, in what was read from the PDF, and in the reading
-notes, which the model made with the old names. A section that has the name of a file from the PDF's outline gets a neutral one
-("Section 3") in the last two of these; its id and its borders stay. Pages that are drawn stay as they are, and so does what the
-model wrote. It can take a good name away, when a cover is a picture: ``--skip <id>`` leaves a book alone, and ``docs/v0.4/
-STEP3-GO-LIVE.md`` (step 9) tells how to keep the old names first. A book that is being read or drawn, or waits for the review of
-its plan, is left alone: run it again later. A file that is not the one that was added counts as not read. It deletes nothing,
-and a second run finds nothing more.
+names looks for books whose title or author stands on none of the first pages of the PDF, or is an address
+(``sources/pdf_names.py``): earlier releases took both from the PDF's hidden data, where a computer writes its user and the
+name of a file, or from any line of page 1. It reads each stored PDF again, one at a time, in the PDF process and with the
+limits of an upload, and says of each such name whether it goes or another comes in its place. With ``--apply`` (or
+``--write``) the book gets what a new upload of its PDF would get there, or nothing: in its row, in what was read from the
+PDF, and in the reading notes, which the model made with the old names. Where there is no author, it writes none. A section
+that has the name of a file from the PDF's outline gets a neutral one ("Section 3") in the last two of these; its id and its
+borders stay. Pages that are drawn stay as they are, and so does what the model wrote. It can take a good name away, when a
+cover is a picture: ``--skip <id>`` leaves a book alone, and ``docs/v0.4/STEP3-GO-LIVE.md`` (step 9) tells how to keep the old
+names first. A book that is being read or drawn, or waits for the review of its plan, is left alone: run it again later. A
+file that is not the one that was added counts as not read. It deletes nothing, and a second run finds nothing more.
 
 leftovers lists the files of the PDF folder that no book and no kept book names, and the books whose owner's row is
 gone. It only reads, and deletes nothing: the file of an upload that is under way is in the list too. A file that a
@@ -265,9 +266,10 @@ async def names(*, apply: bool = False, skip: Sequence[str] = ()) -> dict:
                 counts["books_not_read"] += 1
                 log.warning("not read: book=%s %s", book["_id"], type(error).__name__)
                 continue
-            # A title that comes from the file's name is shown to nobody else, so it may differ from what was read.
-            title = taken["title"] != read.title or not (book.get("title_from_file") or book["title"] == read.title)
-            author = {taken["author"], book.get("author") or ""} != {read.author}
+            # An empty name hides nothing, so it stays empty, whatever a new upload would find. Nor does a title that comes from
+            # the file's name: it is shown to nobody else.
+            title = taken["title"] not in ("", read.title) or not (book.get("title_from_file") or book["title"] == read.title)
+            author = any(one and one != read.author for one in (taken["author"], book.get("author")))
             # Only a section that is the same one still: another rule for the borders would give its id to another text.
             now = {(one.id, one.page_start, one.page_end): one.title for one in read.sections}
             old = {(one["id"], one["page_start"], one["page_end"]): one["title"] for one in source.get("sections") or []}
@@ -279,8 +281,8 @@ async def names(*, apply: bool = False, skip: Sequence[str] = ()) -> dict:
             counts["books_with_a_file_as_a_section_name"] += bool(sections)
             at_work = await _at_work(database, book["_id"])
             counts["books_at_work_left_alone"] += at_work
-            told = ["yes" if one else "no" for one in (title, author, at_work)]
-            log.warning("no page shows these names: book=%s title=%s author=%s at_work=%s sections=%d", book["_id"], *told, len(sections))
+            told = [("another" if new else "goes") if wrong else "stays" for wrong, new in ((title, read.title), (author, read.author))]
+            log.warning("names to put right: book=%s title=%s author=%s sections=%d at_work=%s", book["_id"], *told, len(sections), "yes" if at_work else "no")
             if apply and not at_work:
                 await _put_names_right(database, book, read, title=title, author=author, sections=sections)
                 counts["books_put_right"] += 1
@@ -301,27 +303,24 @@ async def _at_work(database, book_id: ObjectId) -> bool:
 
 async def _put_names_right(database, book: dict, read: ParsedSource, *, title: bool, author: bool, sections: dict[str, str]) -> None:
     """``sections``: the new names, by the id. What was read goes last: a run that is stopped before that finds the book again."""
-    source = ({"title": read.title} if title else {}) | ({"author": read.author} if author else {})
-    row, notes = dict(source), dict(source)
-    if title:
-        row |= {"title": read.title or title_of_file(book.get("original_filename") or ""), "title_from_file": not read.title}
-        notes["title"] = read.title or "Untitled"  # as the model is told it
     book_id = str(book["_id"])
     editions = [str(one) for one in await database["editions"].distinct("_id", {"book_id": book_id})]
-    of_editions = {"edition_id": {"$in": editions}, "kind": "understanding"}
-    await database["edition_artifacts"].update_many(of_editions, {"$set": {f"content.{key}": value for key, value in notes.items()}})
-    for section, name in sections.items():
-        for collection, which, path in (
-            ("edition_artifacts", of_editions, "content.sections"),
-            ("book_understandings", {"book_id": book_id}, "understanding.sections"),
-            ("book_sources", {"book_id": book_id}, "sections"),
-        ):
-            it = {**which, f"{path}.id": section}
-            await database[collection].update_many(it, {"$set": {f"{path}.$[it].title": name}}, array_filters=[{"it.id": section}])
-    in_notes = {f"understanding.{key}": value for key, value in notes.items()}
-    await database["book_understandings"].update_many({"book_id": book_id}, {"$set": in_notes})
-    await database["library_books"].update_one({"_id": book["_id"]}, {"$set": row})
-    await database["book_sources"].update_one({"book_id": book_id}, {"$set": source})
+    in_notes = {"title": read.title or "Untitled"}  # as the model is told it
+    in_row = {"title": read.title or title_of_file(book.get("original_filename") or ""), "title_from_file": not read.title}
+    for collection, which, at, titles in (
+        ("edition_artifacts", {"edition_id": {"$in": editions}, "kind": "understanding"}, "content.", in_notes),
+        ("book_understandings", {"book_id": book_id}, "understanding.", in_notes),
+        ("library_books", {"_id": book["_id"]}, "", in_row),
+        ("book_sources", {"book_id": book_id}, "", {"title": read.title}),
+    ):
+        if title:
+            await database[collection].update_many(which, {"$set": {at + key: value for key, value in titles.items()}})
+        if author:  # an empty one stays empty
+            named = {**which, f"{at}author": {"$nin": ["", None]}}
+            await database[collection].update_many(named, {"$set": {f"{at}author": read.author}})
+        for section, name in sections.items():
+            it = {**which, f"{at}sections.id": section}
+            await database[collection].update_many(it, {"$set": {f"{at}sections.$[it].title": name}}, array_filters=[{"it.id": section}])
 
 
 async def leftovers() -> dict:

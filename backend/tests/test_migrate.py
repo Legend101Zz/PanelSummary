@@ -937,7 +937,8 @@ def test_names_puts_the_names_of_books_from_before_right(names):
     before = names.rows()
     counts, log = names.run()
     assert counts == _found(3, 2, 3) and names.rows() == before
-    assert f"book={nameless} title=yes author=yes" in log and f"book={author_only} title=no author=yes" in log
+    assert f"book={nameless} title=goes author=goes" in log and f"book={author_only} title=stays author=goes" in log
+    assert f"book={named} title=another author=another" in log
 
     counts, _ = names.run("--write")
     assert counts == _found(3, 2, 3, right=3)
@@ -973,7 +974,7 @@ def test_names_puts_the_names_of_sections_right_and_nothing_else_of_them(names):
 
     want = names.rows()
     counts, log = names.run()
-    assert counts == _found(1, 0, 0, 1) and names.rows() == want and f"book={book} title=no author=no at_work=no sections=2" in log
+    assert counts == _found(1, 0, 0, 1) and names.rows() == want and f"book={book} title=stays author=stays sections=2 at_work=no" in log
     assert names.run("--apply")[0] == _found(1, 0, 0, 1, right=1)
     [source] = want["book_sources"].values()
     source["sections"][0]["title"], source["sections"][2]["title"] = "Section 1", "Section 3"  # the fourth has other borders
@@ -998,6 +999,40 @@ def test_names_leaves_the_names_alone_that_the_pages_show(names):
     names.database["library_books"].insert_one(_old_book("never read", "ab" * 32) | {"status": "failed"})
     before = names.rows()
     assert names.run("--write")[0] == _found(4, 0, 0) and names.rows() == before
+
+
+@needs_mongo
+def test_names_fills_no_empty_place(names):
+    """It takes away what the pages do not show. A new upload of these PDFs would find a title and an author on page 1."""
+    import fitz
+
+    with fitz.open(stream=_pdf_with("green", "The Old Mill", "Max Sample")) as doc:
+        doc.set_metadata({})
+        pdf = doc.tobytes()
+    names.add(pdf, "The Old Mill", "")
+    names.add(pdf, "my old tale", "", source_title="", title_from_file=True)
+    before = names.rows()
+    assert names.run("--apply")[0] == _found(2, 0, 0) and names.rows() == before
+
+
+@needs_mongo
+def test_names_leaves_an_empty_author_empty_beside_a_hidden_one(names):
+    """Each of the four places by itself: the row, what was read, and the two copies of the notes."""
+    pdf = _pdf_with("green", "The Old Mill", "by Jane Example")
+    for source, row, notes in ((HIDDEN_AUTHOR, "", ""), ("", HIDDEN_AUTHOR, HIDDEN_AUTHOR), (HIDDEN_AUTHOR, HIDDEN_AUTHOR, "")):
+        for name in names.database.list_collection_names():
+            names.database[name].delete_many({})
+        book = str(names.add(pdf, "The Old Mill", source))
+        names.database["library_books"].update_one({}, {"$set": {"author": row}})
+        edition = names.database["editions"].insert_one({"book_id": book, "status": "complete"}).inserted_id
+        content = {"title": "The Old Mill", "author": notes}
+        names.database["edition_artifacts"].insert_one({"edition_id": str(edition), "kind": "understanding", "content": content})
+        names.database["book_understandings"].insert_one({"book_id": book, "understanding": content})
+        assert names.run("--apply")[0] == _found(1, 0, 1, right=1)
+        now = [names.database["book_sources"].find_one()["author"], names.database["library_books"].find_one()["author"]]
+        now += [names.database["edition_artifacts"].find_one()["content"]["author"], names.database["book_understandings"].find_one()["understanding"]["author"]]
+        assert now == ["Jane Example" if one else "" for one in (source, row, notes, notes)]
+        assert names.run()[0] == _found(1, 0, 0)
 
 
 @needs_mongo
