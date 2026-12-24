@@ -194,7 +194,7 @@ describe("a private manga of one's own", () => {
     expect(m.words()).not.toContain("Public");
     expect([m.sent(), m.choices().length]).toEqual([undefined, 0]);
     // the picture place shows the manga's own first page: no picture is made for a link that is not there
-    expect(m.preview()).toMatchObject({ src: null, instead: [PART, "e1"], page: 1 });
+    expect(m.preview()).toMatchObject({ src: null, instead: PART, page: 1 });
   });
 
   it("of the site owner's own nobody else is named: there is none", async () => {
@@ -861,19 +861,20 @@ describe("the picture", () => {
     expect([s.all("img").length, s.all(SvgPage).length, server.asked, says(s)]).toEqual([0, 0, [], ["The chat may show no picture now."]]);
   });
 
-  it("where there is no link yet the first page of the manga stands there: of the part on the page, else of the one that the feed has", async () => {
-    for (const [undrawn, art, asked] of [[[], PART, [`page ${PART} 1`]], [[PART], "e1", [`page ${PART} 1`, "page e1 1"]], [[PART, "e1"], undefined, [`page ${PART} 1`, "page e1 1"]]] as const) {
-      Object.assign(server, { undrawn, asked: [] });
-      const s = show({ src: null, instead: [PART, "e1"], page: 1 });
+  it("where there is no link yet the first page of the part that a link would name stands there, and never one of another part", async () => {
+    const drawn = async (instead: string | null = PART) => {
+      server.asked = [];
+      const s = show({ src: null, instead, page: 1 });
       await s.settle();
-      expect([server.asked, s.props(SvgPage)?.svg, s.all("img").length, says(s)]).toEqual([asked, art && `<svg id="${art}"/>`, 0, []]);
-    }
-    server.undrawn = [];
-    server.asked = [];
+      expect([s.all("img").length, says(s)]).toEqual([0, []]);
+      return [s.props(SvgPage)?.svg, ...server.asked];
+    };
+    expect(await drawn()).toEqual([`<svg id="${PART}"/>`, `page ${PART} 1`]);
+    server.undrawn = [PART];
+    expect(await drawn()).toEqual([undefined, `page ${PART} 1`]);
     server.next.page = [{ error: no(404) }];
-    const s = show({ src: null, instead: [PART, "e1"], page: 1 });
-    await s.settle();
-    expect(s.props(SvgPage)?.svg).toBe('<svg id="e1"/>');
+    expect(await drawn()).toEqual([undefined, `page ${PART} 1`]);
+    expect(await drawn(null)).toEqual([undefined]);
   });
 
   it("while nobody knows which it is, nothing else is loaded or said", () => {

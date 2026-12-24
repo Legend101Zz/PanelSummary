@@ -56,6 +56,7 @@ import {
 import { CardMenu } from "@/components/feed/CardMenu";
 import { SaveButton } from "@/components/feed/SaveButton";
 import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { partToShare } from "@/components/share/partToShare";
 import type { ShareSubject } from "@/components/share/ShareMenu";
 import { feedHref, nextMangaHref } from "@/components/feed/feedLogic";
 import { useSaves } from "@/components/feed/useSaves";
@@ -855,7 +856,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
   // secret link cannot send it on from here: only its maker gives that link, and the link is in no page's hands.
   const subject: ShareSubject | null = book ?? (shared?.book ? { id: bookId, title: shared.book.title, author: "", owner_handle: shared.book.maker, visibility: "public", mine: false } : null);
   const sharable = book ? canShare(book) : !!subject;
-  // the link names the part that is open; without its first page no link opens it yet, and then a page of it would be a page of another part
+  // the link names the part that is open; without its first page it names another one (partToShare), of which this is no page
   const pageToShare = accepted && !finOpen && edition && isDrawn(edition.pages, 1) ? pos.page : undefined;
   const lookAgain = () => void read.getBook(bookId).then(setBook, () => undefined);
   const strip = onShared && by?.maker ? <SharedStrip title={by.title} maker={by.maker} /> : null;
@@ -883,7 +884,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
                 " "
               )}
             </p>
-            {FEATURES.share && !link ? <ShareButton book={subject ?? NOBODYS} part={editionId} page={pageToShare} onChange={lookAgain} size="sm" className={`${styles.share} ${sharable ? "" : styles.unseen}`} /> : null}
+            {FEATURES.share && !link ? <ShareButton book={subject ?? NOBODYS} part={partToShare(edition, book)} page={pageToShare} onChange={lookAgain} size="sm" className={`${styles.share} ${sharable ? "" : styles.unseen}`} /> : null}
           </div>
           {finOpen ? (
             // FIN keeps the tools row's box (empty, no control), so the counter and the page strip stay where they were
@@ -998,7 +999,7 @@ export function Reader({ bookId, shared }: { bookId: string; shared?: SharedView
             nextHref={nextMangaHref(bookId)}
             feedHref={feedHref(bookId)}
             save={canSave(book) ? <SaveButton bookId={bookId} saved={saves[bookId] ?? book.saved === true} mine={false} bookHref={bookHref} next={link && feedHref(bookId)} onChange={(saved) => keepSave(bookId, saved)} /> : null}
-            share={book?.mine && !link && canShare(book) ? <ShareButton book={book} part={editionId} onChange={lookAgain} size="lg" /> : null}
+            share={book?.mine && !link && canShare(book) ? <ShareButton book={book} part={partToShare(edition, book)} onChange={lookAgain} size="lg" /> : null}
             madeBy={book ? { mine: book.mine, owner_handle: book.owner_handle } : visiting ? { mine: false, owner_handle: null } : null}
           />
         ) : null}
