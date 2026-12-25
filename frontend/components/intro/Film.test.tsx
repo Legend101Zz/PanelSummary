@@ -432,6 +432,24 @@ describe("ready", () => {
     await all;
     expect(is).toBe(true);
   });
+
+  it("waits 1.5 s for the lettering and no longer, also for a browser that never says that a face is lost: the film begins in another one", async () => {
+    Object.assign(page, { fonts: { load: () => new Promise(() => undefined) } });
+    let is = false;
+    void ready().then(() => (is = true));
+    asked.forEach((a) => a.end.resolve());
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(is).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(is).toBe(true);
+    // and it leaves no time running when the lettering is there
+    Object.assign(page, { fonts: { load: async () => [] } });
+    const before = vi.getTimerCount();
+    const all = ready();
+    asked.slice(4).forEach((a) => a.end.resolve());
+    await all;
+    expect(vi.getTimerCount()).toBe(before);
+  });
 });
 
 describe("the files of the film", () => {

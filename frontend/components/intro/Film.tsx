@@ -18,13 +18,17 @@ const LAST_MS = 1200;
 const NOT_YET_MS = 400;
 /** The faces of the film's words; the first one is on no other part of the feed. */
 const LETTERING = ['900 1em "Zen Kaku Gothic New"', '700 1em "Zen Kaku Gothic New"', '400 1em "Dela Gothic One"'];
+/** So long the film waits for them. (Safari's engine now and then says nothing at all when a face is lost.) */
+const LETTERING_MS = 1500;
 
 /**
  * When the film can begin: every picture is here and decoded. It fails when one of them does. It waits for the lettering too, so that no word changes its face
- * while it is read, but a browser that does not get it shows the words in another one, as everywhere on the site.
+ * while it is read, but not for long: without it the words are there in another face, as everywhere on the site.
  */
 export async function ready(): Promise<void> {
-  const lettering = Promise.allSettled(LETTERING.map((face) => document.fonts.load(face)));
+  let timer = 0;
+  const enough = new Promise((resolve) => (timer = window.setTimeout(resolve, LETTERING_MS)));
+  const lettering = Promise.race([Promise.allSettled(LETTERING.map((face) => document.fonts.load(face))), enough]).finally(() => window.clearTimeout(timer));
   await Promise.all(PICTURES.map((src) => Object.assign(new Image(), { src }).decode()));
   await lettering;
 }

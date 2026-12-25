@@ -845,14 +845,16 @@ await part("late", async () => {
     await tab.end("late: 2 s until somebody is known");
   }
   {
-    // the lettering: a face that is lost is no reason for no film
-    const tab = await visit({ server: { file: (url) => (/\/fonts\/.*900/.test(url) ? "lost" : 0) } });
-    const comes = await tab.sees(1, 9000);
-    // WebKit now and then (about 1 visit in 15) never answers for a face that is lost: neither yes nor no. Then the film's limit ends the wait.
-    if (WEBKIT && !comes) {
-      check(same(await tab.phases(), ["page", "paper", "page"]) && (await tab.note()) === null, "late: a face of the lettering is lost, and WebKit never said so: the feed, no note (a known fault of the film: it could go on without)");
-    } else check(comes, "late: a face of the lettering is lost: the film comes in another one");
-    await tab.end("late: a lost face");
+    // the lettering: a face that is lost, or late, is no reason for no film
+    for (const [how, wait] of [["lost", "lost"], ["late", 12_000]]) {
+      const tab = await visit({ server: { file: (url) => (/\/fonts\/.*900/.test(url) ? wait : 0) } });
+      const comes = await tab.sees(1, 9000);
+      const log = await tab.log();
+      const waited = cameAt(log, 1) - cameAt(log, "paper");
+      // 1.5 s is the most for a face, and what else the film needs is here by then. (Without that limit WebKit had no film in 1 of 15 visits with a lost face.)
+      check(comes && waited < 3000, `late: a face of the lettering is ${how}: the film comes in another one${comes ? `, after ${seconds(waited)} s` : " (it did not come)"}`);
+      await tab.end(`late: a ${how} face`);
+    }
   }
   for (const [tag, server] of [["late", { wait: { "/samples": 25_000 } }], ["lost", { wait: { "/samples": "lost" } }], ["not there on this site", { samples: [{ ...SAMPLES[0], installed: false, book_id: undefined, edition_id: undefined }] }]]) {
     const tab = await visit({ server });
