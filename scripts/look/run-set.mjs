@@ -10,7 +10,7 @@
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
 // fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
-// measures swipes (`feed`) or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// measures swipes (`feed`) or time (`intro`) or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
@@ -42,7 +42,7 @@ const SEEDS = { done: ["--state", "done"], saves: ["--state", "done", "--with-sa
 /**
  * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
  * leaves }. `seed` is the state it reads, or "own" when it seeds by itself. `exclusive`: it reseeds, lets a write through, reads the page frame by frame (`slide-choose`)
- * or opens the file chooser (`upload`), so it runs alone.
+ * opens the file chooser (`upload`) or measures (`feed`, `intro`), so it runs alone.
  * `leaves`: the state it leaves the database in, when that is known (shift-check ends on `done`). `writes`: it adds to the database.
  * `seed: "none"`: it needs no database state (press), so no seed is made for it and it leaves the state as it was.
  * `optional`: not run unless named with --only (it needs something the plain run does not have).
@@ -92,6 +92,8 @@ export const CHECKS = [
   { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "saves", exclusive: false, limit: 40 * MIN },
   // runs alone: it measures swipes and motion
   { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
+  // runs alone: it measures how long each scene of the film is on. One of its parts asks the stack, the others fake the API's answers
+  { name: "intro", args: ["intro-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 25 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
   { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
   // a new member's whole way with the replay worker: it lets that way's writes through and needs a stack with MAKING=open (README.md)
