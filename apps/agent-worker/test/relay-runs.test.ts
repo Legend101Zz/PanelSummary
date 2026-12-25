@@ -1,5 +1,5 @@
 /** Runs on a person's own key: their route, their places, and the process that each of them gets. No model is called. */
-import { ChildProcess, execFileSync, fork, spawn } from "node:child_process";
+import { ChildProcess, execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -204,7 +204,7 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
     const seen = (await executeRelayGoal(request, undefined, child(code)).finally(() => process.execArgv.pop())) as unknown as { env: string[] };
     expect({ ...seen, env: seen.env.filter((name) => !["TMPDIR", "__CF_USER_TEXT_ENCODING"].includes(name)) }).toEqual({
       ticket: TICKET,
-      env: ["RELAY_URL"],
+      env: ["WORKER_PID", "RELAY_URL"],
       shown: ["--max-old-space-size=512"],
       output: true,
     });
@@ -213,6 +213,16 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
   it("is gone when its outcome is there", async () => {
     const { pid } = (await executeRelayGoal(request, undefined, child("process.send({ outcome: { pid: process.pid } });"))) as unknown as { pid: number };
     expect(isThere(pid)).toBe(false);
+  });
+
+  it("ends itself also when the worker was gone before the watch could look, and something keeps it busy", async () => {
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    const left = fork(child("for (;;) {}"), [], { env: { WORKER_PID: String(gone) }, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    try {
+      await vi.waitFor(() => expect(left.signalCode).toBe("SIGKILL"), { timeout: 15_000, interval: 100 });
+    } finally {
+      left.kill("SIGKILL");
+    }
   });
 
   it("is ended when it says nothing for a minute, and the worker works on meanwhile", async () => {
