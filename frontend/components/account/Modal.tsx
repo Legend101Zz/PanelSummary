@@ -62,6 +62,8 @@ export function focusThePage(): void {
 export interface ModalProps {
   /** The dialog's name for a screen reader. */
   label: string;
+  /** The id of the text a screen reader reads with the name. */
+  describedBy?: string;
   onClose: () => void;
   /** Where focus goes when the dialog closes: the control that opened it. */
   returnFocusTo?: HTMLElement | null;
@@ -70,6 +72,8 @@ export interface ModalProps {
    * takes no click, key or submit, and a screen reader skips it. Turning it false again makes the same dialog the live one.
    */
   closing?: boolean;
+  /** Something is being taken away and cannot be stopped: Escape and the scrim do nothing and the Close button is off (it keeps its focus, as Button does). */
+  busy?: boolean;
   children: ReactNode;
 }
 
@@ -79,11 +83,11 @@ export interface ModalProps {
  * to the control that opened it. When `closing` turns true all of that is undone at once and the dialog plays its exit (Modal.module.css);
  * when it turns false again, it is all done again. What stands in it is the children; `Modal.module.css` has the classes for a title, a text and a small line.
  */
-export function Modal({ label, onClose, returnFocusTo = null, closing = false, children }: ModalProps) {
+export function Modal({ label, describedBy, onClose, returnFocusTo = null, closing = false, busy = false, children }: ModalProps) {
   const layerRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  closeRef.current = busy ? () => undefined : onClose;
   const returnRef = useRef(returnFocusTo);
   returnRef.current = returnFocusTo;
 
@@ -111,9 +115,9 @@ export function Modal({ label, onClose, returnFocusTo = null, closing = false, c
     };
   }, [closing]);
 
-  /** A dialog that is leaving takes no close (the scrim and the Close button cannot be reached either). */
+  /** A dialog that is leaving takes no close (the scrim and the Close button cannot be reached either), and none while it is busy. */
   const close = () => {
-    if (!closing) onClose();
+    if (!closing && !busy) onClose();
   };
 
   /** Tab and Shift+Tab stay inside the dialog. */
@@ -145,11 +149,12 @@ export function Modal({ label, onClose, returnFocusTo = null, closing = false, c
         aria-hidden={closing ? true : undefined}
         inert={closing}
         aria-label={label}
+        aria-describedby={describedBy}
         tabIndex={-1}
         onKeyDown={onKeyDown}
       >
         <span aria-hidden="true" className={styles.handle} />
-        <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} className={styles.close} onClick={close} />
+        <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} className={styles.close} aria-disabled={busy || undefined} onClick={close} />
         <div className={styles.body}>{children}</div>
       </section>
     </div>

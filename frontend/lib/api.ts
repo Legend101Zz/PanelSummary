@@ -4,6 +4,8 @@
  * only uploads, asks for generation, and reads.
  */
 
+import { dropSave } from "@/lib/pendingSave";
+import { setDrawWith } from "@/lib/prefs";
 import { forgetView } from "@/lib/view";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -37,6 +39,9 @@ export interface EditionSummary {
   pages_failed?: number;
   /** Set when the model provider refused the work (D11). Only the code is on the shelf. */
   provider_stop?: { code: string } | null;
+  /** May a stopped free manga go on now. null: nothing to say (the site owner, someone else's book, a manga that has nothing left to draw). */
+  go_on?: GoOn | null;
+  go_on_lanes?: Lane[] | null;
 }
 
 export interface Book {
@@ -66,6 +71,12 @@ export interface BookAccess {
   can_make: boolean;
   /** May read the source PDF and the receipts. */
   can_see_source: boolean;
+  /** It is on the shelf of the person who asks, who did not make it. */
+  saved?: boolean;
+  /** Its first page is not drawn, so nobody else sees it yet, whatever `visibility` says. True only for its maker and the site owner: nobody else gets such a book. */
+  undrawn?: boolean;
+  /** The site owner hid it (backend/app/hiding.py): `visibility` is "private" then, and its maker can't change that. Only its maker and the site owner are told. */
+  hidden?: boolean;
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -81,6 +92,8 @@ export interface BookSection {
 }
 
 export interface BookDetail extends Book, BookAccess {
+  /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
+  can_remove?: boolean;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -133,14 +146,77 @@ export interface Coverage {
   sections_without_claims?: string[];
 }
 
-/** Set when the model provider refused the work and the edition stopped (D11). */
+/** Whose pages a run draws: the site owner's, a member's free pages, or a person's own key. */
+export type Lane = "owner" | "free" | "own_key";
+
+/** What a paid request says about who pays: the lane, and for a key of the person's own the model (lib/ownKey/pairs.ts). Never a key. */
+export interface WhoPays {
+  lane: Lane;
+  pair?: string;
+}
+
+/** The run that is drawn, or waits to be, on this person's own key. */
+export interface OwnKeyRun {
+  edition_id: string;
+  book_id: string;
+}
+
+/** Why a run on the person's own key stopped. */
+export type OwnKeyStop =
+  | "OWN_KEY_AWAY"
+  | "OWN_KEY_WRONG"
+  | "OWN_KEY_NO_CREDIT"
+  | "OWN_KEY_LIMIT"
+  | "OWN_KEY_UNAVAILABLE"
+  | "OWN_KEY_CLOSED"
+  | "OWN_KEY_BAD_ANSWER";
+
+/** Why a run stopped in the middle. PROVIDER_*: MiniMax refused the work (the site owner's view only). FREE_*: a member's free run. */
+export type StopCode = "PROVIDER_LIMIT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_AUTH" | "FREE_PAGES_OUT" | "FREE_DAY_CAP" | "FREE_NOT_WORKING" | OwnKeyStop;
+
+/** Why the server does not start a free manga, or does not let one go on (a 409 with this code, and the estimate's forecast of it). */
+export type FreeCode = "FREE_PAGES_OUT" | "FREE_RUN_TODAY" | "FREE_AGAIN_TODAY" | "FREE_DAY_BUDGET" | "ONE_RUN" | "OWN_KEY_TODAY" | "OWN_KEY_NOT_OPEN" | "OWN_KEY_NEEDED";
+
+/** A member's free pages (GET /auth/me). Null for a guest and for the site owner. Given also while making is closed: look at `making`. */
+export interface FreeState {
+  /** The pages of an account, for good. */
+  limit: number;
+  used: number;
+  left: number;
+  /** How many more times a free manga may go on today (Resume, Retry, Draw this page again). */
+  goes_on_left: number;
+  /** The end of the day of the free pages (00:00 UTC), ISO. */
+  resets_at: string;
+}
+
+/** Whether a free manga of this book may start now (the estimate). A forecast: the press asks the server again. Null for who has no free pages. */
+export interface FreeStart {
+  /** The pages it would use: no more than the pages left, and no more than the book would get. */
+  pages: number;
+  can_start: boolean;
+  code: FreeCode | null;
+  message: string | null;
+  resets_at: string | null;
+}
+
+/**
+ * What the server would answer to a press on Resume or on "Draw this page again" of a free manga that is not at work. This, not the estimate,
+ * decides whether those buttons are there: the estimate only speaks of a new manga. `can_start` false without a code: making is closed.
+ */
+export type GoOn = Pick<FreeStart, "can_start" | "code" | "message" | "resets_at">;
+
+/** Set when the run stopped in the middle: the model provider refused the work (D11), or a free run may not go on. */
 export interface ProviderStop {
-  code: "PROVIDER_LIMIT" | "PROVIDER_UNAVAILABLE" | "PROVIDER_AUTH" | string;
+  code: StopCode | (string & {});
+  /** When a free run may go on again, ISO (FREE_DAY_CAP). */
+  resets_at?: string | null;
   /** The provider's error type, for example "rate_limit_error". */
   type?: string | null;
   http_status?: number | null;
   /** The provider's own message. No key, no headers. */
   message?: string | null;
+  /** "own_key": the words are about the person's own key. */
+  lane?: Lane | null;
   stage?: "understanding" | "plan" | "drawing" | string;
   /** The page that met the refusal, when it happened while drawing. */
   page?: number | null;
@@ -171,7 +247,15 @@ export interface Edition {
   totals: Totals;
   policy: Record<string, unknown>;
   error: string | null;
-  /** Present (not null) when MiniMax refused the work: a limit, a bad key, or no service. */
+  /** Whose pages the newest run of this edition draws. Null for a reader; absent from an older server. */
+  lane?: Lane | null;
+  /** The model of a manga on the person's own key, the requests made with that key, and what they cost at least. Null and 0 for a reader. */
+  pair?: string | null;
+  own_key_calls?: number;
+  own_key_cost_usd?: number;
+  /** Where a failed run stopped, for those who may edit the book: null when it did not fail. Absent from an older server. */
+  failed_stage?: "understanding" | "plan" | "drawing" | null;
+  /** Present (not null) when the run stopped in the middle: MiniMax refused the work, or a free run may not go on. */
   provider_stop?: ProviderStop | null;
   job_id: string | null;
   created_at: string;
@@ -188,6 +272,8 @@ export interface Edition {
   active_seconds?: number | null;
   /** Cost range to draw the planned pages. Set only while status is awaiting_plan_review. */
   draw_estimate_usd?: Range | null;
+  /** The same on a key of the person's own, at the price of its model. Absent from an older server. */
+  own_draw_estimate_usd?: Range | null;
   /** True in the view a reader gets: no policy, no spend, no stop reason, no error, no timings. */
   reduced?: boolean;
 }
@@ -213,8 +299,20 @@ export interface EditionBook {
   claims?: { id: string; text: string; importance: string | null; section_id: string | null }[];
 }
 
+/** A run that waits, also one whose runner died: the books ahead of it, or `closed` when making is closed (the run keeps its place). */
+export interface RunQueue {
+  ahead: number;
+  closed: boolean;
+}
+
 export interface EditionDetail extends Edition {
   job: Job | null;
+  /** Set while the run waits for its turn, and for a run that was cut when making closed. */
+  queue?: RunQueue | null;
+  /** Null for a run at work, for the site owner and for a reader; absent from an older server. */
+  go_on?: GoOn | null;
+  /** The lanes in which the person may go on with it, first the one that `go_on` speaks of. The buttons follow this and never `lane`. Null while it is at work. */
+  go_on_lanes?: Lane[] | null;
   pages: EditionPageSummary[];
   book?: EditionBook;
   has_plan: boolean;
@@ -313,12 +411,19 @@ export interface GenerateResult {
 const OFFLINE_MESSAGE = "Can't reach PanelSummary. Try again in a minute.";
 
 export class ApiError extends Error {
+  /** The code of a refusal that has one (FreeCode). */
+  readonly code?: string;
+  /** When a refusal of the day ends, ISO. */
+  readonly resetsAt?: string;
   constructor(
     message: string,
     readonly status: number,
+    refusal: { code?: string; resetsAt?: string } = {},
   ) {
     super(message);
     this.name = "ApiError";
+    this.code = refusal.code;
+    this.resetsAt = refusal.resetsAt;
   }
 }
 
@@ -339,33 +444,56 @@ export function detailText(detail: unknown): string | null {
   return null;
 }
 
-async function readError(response: Response): Promise<string> {
+const asText = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/** The error of an answer that says no: its words, and the code and the time of a refusal that has them. */
+async function readError(response: Response): Promise<ApiError> {
+  let detail: unknown;
   try {
-    const body = await response.json();
-    const text = detailText(body?.detail);
-    if (text) return text;
+    detail = (await response.json())?.detail;
   } catch {
     // not JSON
   }
-  return `The server answered ${response.status}`;
+  const refusal = (detail && typeof detail === "object" ? detail : {}) as { code?: unknown; resets_at?: unknown };
+  return new ApiError(detailText(detail) ?? `The server answered ${response.status}`, response.status, { code: asText(refusal.code), resetsAt: asText(refusal.resets_at) });
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response;
+/** How long a request may take, the reading of its answer included. The upload has no limit (uploadPdf). */
+export const READ_LIMIT_MS = 20_000;
+export const WRITE_LIMIT_MS = 30_000;
+
+async function request<T>(path: string, init?: RequestInit, limitMs = init?.method ? WRITE_LIMIT_MS : READ_LIMIT_MS): Promise<T> {
+  // not AbortSignal.timeout: the test's fake timers do not drive it
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), limitMs);
   try {
-    response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include" });
-  } catch {
-    throw new ApiError(OFFLINE_MESSAGE, 0);
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${path}`, { cache: "no-store", ...init, credentials: "include", signal: controller.signal });
+    } catch {
+      throw new ApiError(OFFLINE_MESSAGE, 0);
+    }
+    if (!response.ok) throw await readError(response);
+    try {
+      return (await response.json()) as T;
+    } catch (e) {
+      if (controller.signal.aborted) throw new ApiError(OFFLINE_MESSAGE, 0);
+      throw e;
+    }
+  } finally {
+    clearTimeout(timer);
   }
-  if (!response.ok) throw new ApiError(await readError(response), response.status);
-  return (await response.json()) as T;
 }
 
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, {
-    method: "POST",
-    ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  });
+const post = <T>(path: string, body?: unknown, limitMs?: number) =>
+  request<T>(
+    path,
+    {
+      method: "POST",
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+    },
+    limitMs,
+  );
 
 // ---------------------------------------------------------------------------
 // Who is signed in (server: backend/app/api/auth.py). The session is a cookie the browser keeps; every call
@@ -393,6 +521,14 @@ export interface Me {
   google: boolean;
   /** Whether this person may draw new manga. */
   can_make: boolean;
+  /** Who may make manga: only the owner, or anyone signed in. An older server does not say. */
+  making?: "owner" | "open";
+  /** The free pages of a member; null for a guest and for the site owner. */
+  free?: FreeState | null;
+  /** Whether the person can start a manga on a model key of their own. An older server does not say. */
+  own_key?: boolean;
+  /** Set also while `own_key` is false because making is closed: a run at work goes on. */
+  own_key_run?: OwnKeyRun | null;
   /** Whether the person may delete their own account here: not the owner account. */
   can_delete: boolean;
 }
@@ -401,14 +537,19 @@ export const getMe = () => request<Me>("/auth/me");
 /** Change the profile: only the fields given are sent. A refused field throws ApiError(422) with the reason. */
 export const updateMe = (patch: { name?: string; handle?: string; default_visibility?: "public" | "private"; welcomed?: boolean }) =>
   post<MeUser>("/auth/me", patch);
-/** Delete the signed-in person's account and their manga. `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
+/** Delete the signed-in person's account (processed books are kept with no owner). `handle` is typed to confirm. The server answers 409 for the owner account and 422 for a handle that does not match. */
 export const deleteAccount = async (handle: string): Promise<void> => {
-  await post<{ ok: boolean }>("/auth/delete", { handle });
+  dropSave();
+  // longer than other writes: there can be many books to go through
+  await post<{ ok: boolean }>("/auth/delete", { handle }, 120_000);
   forgetView();
+  setDrawWith("ours");
 };
 export const signOut = async (): Promise<void> => {
+  dropSave();
   await post<{ ok: boolean }>("/auth/signout");
   forgetView();
+  setDrawWith("ours");
 };
 /** Where the browser goes to sign in with Google; `next` is the page to come back to (a path on this site). */
 export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${encodeURIComponent(next)}`;
@@ -417,13 +558,81 @@ export const signInUrl = (next: string) => `${API_URL}/auth/google/start?next=${
 // Books
 // ---------------------------------------------------------------------------
 
-/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. */
-export const listBooks = (scope: "mine" | "public" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** "mine": the shelf of the person who asks (a guest gets the public list). "public": every public book. "saved": what they saved from the feed, the newest save first (401 for a guest). */
+export const listBooks = (scope: "mine" | "public" | "saved" = "mine") => request<LibraryBook[]>(scope === "mine" ? "/books" : `/books?scope=${scope}`);
+/** One public manga in the feed. No page art and nothing about the person but the handle. */
+export interface FeedItem {
+  book_id: string;
+  edition_id: string;
+  title: string;
+  /** "" when the book names none. */
+  author: string;
+  owner_handle: string;
+  /** The numbers of the pages that are drawn, in order. A page that could not be drawn is missing. Never empty. */
+  pages: number[];
+  /** More pages are being drawn now. */
+  drawing: boolean;
+  mine: boolean;
+  saved: boolean;
+}
+export interface FeedAnswer {
+  items: FeedItem[];
+  /** Where the next answer starts; null at the end. `items` can be empty while this is set. */
+  next_cursor: string | null;
+  /** There are manga above the first one of this answer: it was opened at `start`. */
+  has_newer: boolean;
+}
+/** The feed, newest first: from the top, from the book `start` on, or from the place where another answer ended (`cursor`). */
+export const getFeed = (opts: { cursor?: string; start?: string } = {}) => {
+  const query = new URLSearchParams(opts).toString();
+  return request<FeedAnswer>(query ? `/feed?${query}` : "/feed");
+};
 /** Keep a book private, or make it public again. Only its owner may. */
 export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
+/** Keep somebody else's public manga on your shelf, or take it off. 401 for a guest, 404 when it can't be read (any more), 409 for your own. Taking off always works. */
+export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolean }>(`/books/${bookId}/save`, { saved });
+
+// ---- reports (server: backend/app/api/reports.py). Everybody but the site owner is answered 404 where it says so.
+
+export type ReportReason = "copyright" | "harmful" | "other";
+/** The most letters a note may have (`NOTE_MAX` on the server). */
+export const NOTE_MAX = 300;
+/** The dialog does not close while a report is being sent, so this is no longer than a person waits. */
+export const REPORT_LIMIT_MS = 12_000;
+/** Tell the site owner about a manga, also as a guest. The report doesn't say who sent it. 404 when it can't be read (any more). */
+export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS);
+
+/** Everything that was reported about one manga. */
+export interface ReportedBook {
+  book_id: string;
+  title: string;
+  owner_handle: string | null;
+  hidden: boolean;
+  /** How many reports gave each reason. */
+  reasons: Partial<Record<ReportReason, number>>;
+  /** What strangers wrote, the newest last. */
+  notes: string[];
+  first_at: string;
+  last_at: string;
+  /** Nobody has looked at it yet, or there is a new report since. */
+  open: boolean;
+}
+/** Site owner only. The open ones first, and in both parts the newest first. */
+export const getReports = () => request<ReportedBook[]>("/reports");
+/** Site owner only: there is nothing wrong with the manga. `lastAt`: `last_at` of the report that was read. 409 when a newer one came since: it stays open. */
+export const closeReport = (bookId: string, lastAt: string) => post<{ ok: boolean }>(`/reports/${bookId}/close`, { last_at: lastAt });
+/** Site owner only: hide a manga from everybody but its maker, which closes its report, or show it again. */
+export const setHidden = (bookId: string, hidden: boolean) => post<{ hidden: boolean }>(`/books/${bookId}/hidden`, { hidden });
+
+/** Take a book off your shelf (a processed book is kept with no owner). 409 for the installed sample, 404 when it is gone already. */
+export const removeBook = async (bookId: string): Promise<void> => {
+  await post<{ ok: boolean }>(`/books/${bookId}/remove`);
+};
 export const getBook = (bookId: string) => request<BookDetail>(`/books/${bookId}`);
 export const getPdfInfo = (bookId: string) => request<PdfInfo>(`/books/${bookId}/pdf/info`);
 export const pdfPageUrl = (bookId: string, page: number, scale = 2) => `${API_URL}/books/${bookId}/pdf/page/${page}?scale=${scale}`;
+/** Ask for a page picture again only to hear why there was none: a refusal throws ApiError with the server's sentence. The picture itself is not used. */
+export const askPdfPage = (bookId: string, page: number) => request<unknown>(`/books/${bookId}/pdf/page/${page}?scale=2`);
 
 /** Upload with byte progress (fetch cannot report upload progress). */
 export function uploadPdf(file: File, onProgress?: (fraction: number) => void, signal?: AbortSignal): Promise<UploadResult> {
@@ -439,7 +648,7 @@ export function uploadPdf(file: File, onProgress?: (fraction: number) => void, s
       if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response as UploadResult);
       else {
         const detail = (xhr.response as { detail?: unknown } | null)?.detail;
-        reject(new ApiError(typeof detail === "string" ? detail : `The server answered ${xhr.status}`, xhr.status));
+        reject(new ApiError((typeof detail === "string" && detail.trim()) || `The server answered ${xhr.status}`, xhr.status));
       }
     };
     xhr.onerror = () => reject(new ApiError(OFFLINE_MESSAGE, 0));
@@ -475,17 +684,31 @@ export interface Preflight {
   limits: { max_pdf_pages: number; max_source_words: number };
   within_limits: boolean;
   blocking_reasons: string[];
+  /** Whether a NEW free manga may start (it says nothing about one that has begun: EditionDetail.go_on); null for who has no free pages (the site owner). Absent from an older server. */
+  free?: FreeStart | null;
+  /** What the same text costs on the person's own key; null for who cannot draw this book with one. */
+  own_key?: OwnKeyStart | null;
+}
+export interface OwnKeyStart {
+  pair: string;
+  /** The model by its name: "MiniMax M3.1 Flash". */
+  label: string;
+  low_usd: number;
+  high_usd: number;
+  /** What the drawing takes of the person's internet connection, in MB. */
+  data_mb: number;
 }
 
-/** Null when the backend has no such endpoint (404), or it fails: the panel is then hidden and Generate still works. */
-export async function getPreflight(bookId: string, scope?: EditionScope | null): Promise<Preflight | null> {
+/** Null when the backend has no such endpoint (404), or it fails: the panel is then hidden and Generate still works. `continueFrom`: the part that this one comes after. */
+export async function getPreflight(bookId: string, scope?: EditionScope | null, continueFrom?: string): Promise<Preflight | null> {
   try {
-    const query = !scope
-      ? ""
+    const of = !scope
+      ? []
       : "section_ids" in scope
-        ? `?section_ids=${scope.section_ids.map(encodeURIComponent).join(",")}`
-        : `?page_from=${scope.pdf_page_from}&page_to=${scope.pdf_page_to}`;
-    const p = await request<Preflight>(`/books/${bookId}/preflight${query}`);
+        ? [`section_ids=${scope.section_ids.map(encodeURIComponent).join(",")}`]
+        : [`page_from=${scope.pdf_page_from}`, `page_to=${scope.pdf_page_to}`];
+    const query = [...of, ...(continueFrom ? [`continue_from=${encodeURIComponent(continueFrom)}`] : [])].join("&");
+    const p = await request<Preflight>(`/books/${bookId}/preflight${query ? `?${query}` : ""}`);
     if (!p || typeof p !== "object" || !p.estimated_manga_pages || !p.estimated_minutes || !p.estimated_cost_usd) return null;
     return p;
   } catch {
@@ -494,7 +717,7 @@ export async function getPreflight(bookId: string, scope?: EditionScope | null):
 }
 
 /** Optional body of Generate. No body = the whole book, no plan review. */
-export interface GenerateBody {
+export interface GenerateBody extends Partial<WhoPays> {
   section_ids?: string[];
   pdf_page_from?: number;
   pdf_page_to?: number;
@@ -511,32 +734,46 @@ export const listEditions = (bookId: string) => request<Edition[]>(`/books/${boo
 export const getEdition = (editionId: string) => request<EditionDetail>(`/editions/${editionId}`);
 export const getEditionPage = (editionId: string, page: number) => request<EditionPage>(`/editions/${editionId}/pages/${page}`);
 export const cancelEdition = (editionId: string) => post<Edition>(`/editions/${editionId}/cancel`);
+export type GoOnResult = { edition: Edition; job: Job | null };
 /** Start drawing after a plan review. 409 when the edition is not waiting. */
-export const approvePlan = (editionId: string) => post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/approve-plan`);
+export const approvePlan = (editionId: string, who?: WhoPays) => post<GoOnResult>(`/editions/${editionId}/approve-plan`, who);
 /** Draw one page again (the other pages and the understanding are reused). */
-export const redrawPage = (editionId: string, page: number) =>
-  post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/pages/${page}/redraw`);
-export const resumeEdition = (editionId: string) => post<{ edition: Edition; job: Job | null }>(`/editions/${editionId}/resume`);
+export const redrawPage = (editionId: string, page: number, who?: WhoPays) => post<GoOnResult>(`/editions/${editionId}/pages/${page}/redraw`, who);
+export const resumeEdition = (editionId: string, who?: WhoPays) => post<GoOnResult>(`/editions/${editionId}/resume`, who);
 
 // ---------------------------------------------------------------------------
-// Page cache: accepted pages never change, so each is fetched once per tab.
+// Page cache: accepted pages never change, so each is fetched once per tab, as long as it is one of the last PAGES_KEPT that were
+// asked for. A page is 140 to 290 KB, and the feed goes on: without a limit an hour of it would keep every page it passed.
 // ---------------------------------------------------------------------------
 
-const pageCache = new Map<string, Promise<EditionPage>>();
+export const PAGES_KEPT = 64;
+const pageCache = new Map<string, { asked: Promise<EditionPage>; page?: EditionPage }>();
+const pageKey = (editionId: string, page: number) => `${editionId}:${page}`;
 
 export function loadPage(editionId: string, page: number, { fresh = false } = {}): Promise<EditionPage> {
-  const key = `${editionId}:${page}`;
+  const key = pageKey(editionId, page);
   const cached = pageCache.get(key);
-  if (cached && !fresh) return cached;
-  const promise = getEditionPage(editionId, page).then((result) => {
-    // only an accepted page is final; anything else is fetched again next time
-    if (result.status !== "accepted") pageCache.delete(key);
-    return result;
-  });
-  promise.catch(() => pageCache.delete(key));
-  pageCache.set(key, promise);
-  return promise;
+  pageCache.delete(key); // set again below: the last one asked for stands last
+  if (cached && !fresh) {
+    pageCache.set(key, cached);
+    return cached.asked;
+  }
+  const kept: { asked: Promise<EditionPage>; page?: EditionPage } = {
+    asked: getEditionPage(editionId, page).then((result) => {
+      // only an accepted page is final; anything else is fetched again next time
+      if (result.status !== "accepted") pageCache.delete(key);
+      else kept.page = result;
+      return result;
+    }),
+  };
+  kept.asked.catch(() => pageCache.delete(key));
+  pageCache.set(key, kept);
+  if (pageCache.size > PAGES_KEPT) pageCache.delete(pageCache.keys().next().value!);
+  return kept.asked;
 }
+
+/** A page that is here already, without asking: a screen can draw it at once, with no loading view in between. */
+export const loadedPage = (editionId: string, page: number): EditionPage | null => pageCache.get(pageKey(editionId, page))?.page ?? null;
 
 export const ACTIVE_EDITION: readonly EditionStatus[] = ["queued", "understanding", "planning", "drawing"];
 export const isActive = (status: EditionStatus | undefined | null) => !!status && ACTIVE_EDITION.includes(status);
@@ -690,6 +927,8 @@ export interface BookParts {
   can_continue: boolean;
   /** The edition to continue (the newest part) when can_continue. */
   continue_from: string | null;
+  /** The part before came from the person's own key, so the next one needs it too. */
+  needs_own_key?: boolean;
 }
 
 /** Null when the backend has no such endpoint or it fails: the parts list and the Continue control are then hidden. */

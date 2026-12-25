@@ -1,20 +1,22 @@
 // The shelf, in Chrome and in WebKit: the lamp, the plate, the light, the empty wall and the key hints. Run against the fixture stack
-// (README.md in this folder), seeded `done`. From the repo root:
+// (README.md in this folder, with MAKING=owner), seeded `done --with-saves`. From the repo root:
 //   node scripts/look/shelf-check.mjs [--browser chrome|webkit] [--who guest,member,owner] [--theme light,dark]
 //     [--widths 360,390,820,821,900,1024,1180,1280,1281,1366,1440,1920] [--scale <n>] [--height <px>] [--scrollbar <px>]
 //     [--require-lamp] [--cpu <n>] [--measure] [--out <dir>]
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (default folder of --out).
 // WebKit needs PLAYWRIGHT_BROWSERS_PATH (the folder the WebKit download was put in), else the script stops with one line.
 //
-// For every person, theme and width (the window is 844 high up to 820 px wide, else 900; --height sets one height for all) it opens `/`
-// and checks:
-//   - the shelf is there: exactly the books the `done` seed gives that person (2 for each of guest, member and owner; the Add a book slot
-//     is not a book), at least one spine title on screen, and the plate says "Made by you" for the owner, "Public manga" for a guest and a member;
+// For every person, theme and width (the window is 844 high up to 820 px wide, else 900; --height sets one height for all) it opens
+// `/shelf` and checks:
+//   - the shelf is there: exactly the books the seed gives that person (a guest the one public manga, a member the one they saved, the owner
+//     their two; the Add a book slot is not a book), at least one spine title on screen, and the first plate says "Made by you" for the owner,
+//     "Saved from the feed" for a member and "Public manga" for a guest;
 //   - the lamp's box and the plate's box do not overlap (the plate is what ChapterLabel paints: its ink plate and its slash). The
 //     public shelf's plate is not shown up to 820 px (its h1 says it); there is then nothing to cover. A missing lamp box is a FAIL
 //     in both themes once the lamp is a button (`button[data-lamp]`);
-//   - from 821 px the page must not scroll on the `done` seed (a page that scrolls there is a FAIL, the band could not be measured); when
-//     it does not, innerHeight minus the stand's bottom is at most 48 px (the wall fills the window);
+//   - from 821 px the page must not scroll (a page that scrolls there is a FAIL, the band could not be measured), but the owner's below
+//     1281 px, where the title column stands above the two rows of the stand; when it does not scroll, innerHeight minus the stand's bottom is
+//     at most 48 px (the wall fills the window);
 //   - from 1281 px: the key-hint column and every kbd and word in it end at least 24 px inside documentElement.clientWidth, start inside
 //     it, and no ancestor with overflow cuts them (--scrollbar draws a classic scroll bar of that width, so the page is narrower than
 //     the window; --scale sets the device scale factor, Safari at 75 % zoom on a 2x screen is 1.5);
@@ -29,6 +31,24 @@
 // A check that finds nothing to measure (no stand, no lamp, no key column, an empty crop) is a FAIL, never a pass, and a kind of check that
 // ran zero times in the whole run is a FAIL too.
 //
+// The middle of the wall (run by default, whatever --widths says): at 1920x1200, 1440x900, 1300x1000, 1100x1000 and 821x1180, for all three
+// and for the owner's first-run page (GET /books answered with no book, and GET /status as a real server with a key answers; then the
+// same with no key, so the notice above the stand shows), light and dark, the free space above the shelves (the inner top edge to the
+// first plate) and below them (the last plank's shadow to the inner bottom edge) differ by at most 2 px (shelves pushed down a wall that
+// has no room for that fail too); the lamp keeps its place over the first section; its cord is one line from the
+// inner top edge to the cap; and the light's cone starts at the bulb.
+//
+// The tag and the lamp (run by default): a guest and a member at 1440x900 and 1440x1100, light and dark, with one book on the stand and then
+// with six (copies, made in the browser). Each spine is hovered and focused: its tag must not cross the lamp's own drawing (cord, cap, shade, bulb; not its glow or rays) and
+// must stay inside the stand.
+//
+// Nothing moves (run by default, at 1920x1200, 1440x900, 1100x1000 and 390x844), with what this browser saw last stored as the app stores it
+// (lib/view.ts): the first plank, the plate and the lamp stand within 1 px of where the loading view put them when the shelf arrives with one,
+// two or three rows (owner; the books are copied in the answer to GET /books, in the browser), when a member's saved manga arrive, and when the
+// public shelf arrives empty (guest); a shelf that could not load holds them in the same place on the stand; the second row that answers a
+// second later than the first, with volumes, with none or not at all, moves nothing that was there; and the first run of a member who can make
+// manga stands within 4 px of its loading view.
+//
 // The lamp (Chrome, from the night lamp on; skipped with one line while no `button[data-lamp]` is on the page, a FAIL with --require-lamp,
 // and a lamp in the stand that is not a button is reported once per run): the button's name, size, Tab focus ring, the switch with and
 // without reduced motion, two more Enters during the reveal, the animations' length, a picture at 250 ms of the reveal (in --out), the
@@ -42,7 +62,7 @@
 // A held Enter (first press, then repeats for 1.5 s, with and without reduced motion) must change data-theme exactly once. With two pages
 // of one context, a click in A changes data-theme, the lamp's name and the browser-bar meta in B once and at once, and B's next click goes
 // the right way. And with A on a book page (no lamp there), a click in B changes A's data-theme and its first theme-color meta once and
-// at once, and they (and A's lamp's name) are still right after A makes a client move to `/`.
+// at once, and they (and A's lamp's name) are still right after A makes a client move to `/shelf`.
 // --cpu <n> slows the CPU of that case n times (Chrome): the case must pass with it too.
 //
 // --measure prints, for each page, the boxes of the lamp, the plate, the stand and the key column, the light ratio, and the computed widths
@@ -57,15 +77,15 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 const { webkit } = require("playwright-core");
 import { signInAs } from "./session.mjs";
-import { shelfChecks, launchChrome } from "./kit.mjs";
+import { shelfChecks, launchChrome, untilClosed } from "./kit.mjs";
 
 const WEB = (process.env.LOOK_URL ?? "http://localhost:3100").replace(/\/+$/, "");
 const DEFAULT_WIDTHS = [360, 390, 820, 821, 900, 1024, 1180, 1280, 1281, 1366, 1440, 1920];
 const PEOPLE = ["guest", "member", "owner"];
 const THEMES = ["light", "dark"];
-const TITLE = { guest: "Public manga", member: "Public manga", owner: "Made by you" };
-/** The books each person sees on the shelf of the `done` seed (the Add a book slot is not a book). */
-const BOOKS = { guest: 2, member: 2, owner: 2 };
+const TITLE = { guest: "Public manga", member: "Saved from the feed", owner: "Made by you" };
+/** The books each person sees on the shelf of the seed (the Add a book slot is not a book). */
+const BOOKS = { guest: 1, member: 1, owner: 2 };
 
 // ---------------------------------------------------------------------------- arguments
 const stop = (line) => {
@@ -128,7 +148,7 @@ const ok = (m) => results.push("ok   " + m);
 const info = (m) => results.push("info " + m);
 const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 /** How many times each kind of check could run (a kind that never ran is a FAIL at the end). */
-const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0 };
+const ran = { shelf: 0, overlap: 0, band: 0, keys: 0, titles: 0, light: 0, middle: 0, steady: 0, tag: 0 };
 /** The "not a button" FAIL is printed once per run. */
 let notButtonSaid = false;
 const R = (r) => (r ? `${r.l},${r.t} ${r.w}x${r.h}` : "none");
@@ -144,7 +164,11 @@ try {
 const decoder = BROWSER === "chrome" ? await browser.newPage() : null;
 if (decoder) await decoder.setContent("<!doctype html><title>decode</title>");
 
-async function openContext(w, { theme, who, reduced = "no-preference" }) {
+/** For route.fetch: the server may close a connection that waited, just as it is used again (ECONNRESET). */
+const AGAIN = { maxRetries: 3 };
+
+/** `seen`: what the app stored about this person's last visit (lib/view.ts). */
+async function openContext(w, { theme, who, reduced = "no-preference", seen = {} }) {
   const ctx = await browser.newContext({ viewport: { width: w, height: heightFor(w) }, colorScheme: theme, reducedMotion: reduced, deviceScaleFactor: SCALE, serviceWorkers: "block" });
   // nothing but GET and HEAD leaves the browser, to any host
   ctx.on("requestfinished", (req) => {
@@ -161,11 +185,11 @@ async function openContext(w, { theme, who, reduced = "no-preference" }) {
   });
   await signInAs(ctx, who);
   // the choice is stored, so data-theme is set before the first paint, the way a person's own choice is
-  await ctx.addInitScript((t) => {
+  await ctx.addInitScript((items) => {
     try {
-      localStorage.setItem("ps-theme", t);
+      for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value);
     } catch {}
-  }, theme);
+  }, { "ps-theme": theme, ...seen });
   // a classic scroll bar that takes room from the window (Chrome and WebKit both draw one for this style, whatever the system setting)
   if (SCROLLBAR > 0) {
     await ctx.addInitScript((px) => {
@@ -179,9 +203,9 @@ async function openContext(w, { theme, who, reduced = "no-preference" }) {
   return ctx;
 }
 
-/** Opens `/` and waits for the shelf of this person: the plate with its title and one book (not the Add a book slot). Returns false (after a FAIL) when it never shows. */
+/** Opens `/shelf` and waits for the shelf of this person: the plate with its title and one book (not the Add a book slot). Returns false (after a FAIL) when it never shows. */
 async function openShelf(page, tag, who) {
-  await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${WEB}/shelf`, { waitUntil: "domcontentloaded" });
   try {
     await page.waitForFunction(
       (title) => !!document.querySelector('[data-stand] [data-stop]:not([data-stop="add"])') && (document.querySelector("[data-stand] [data-plate-row]")?.textContent ?? "").includes(title),
@@ -299,9 +323,11 @@ async function lightRatio(page, m) {
   if (!m.lamp || !m.bulb || !m.stand || !m.lampAll) return { problem: "no lamp or stand to measure from" };
   const bulbX = m.bulb.l + m.bulb.w / 2;
   const top = Math.ceil(m.lampAll.b) + 2;
-  const a = crop(bulbX - 40, top, 80, 30);
-  // the far end of the stand: the side farther from the bulb, inside the upright (15 px, 11 on a phone) and a little more
+  // the uprights: 15 px, 11 on a phone. Beside one (a lone saved row on a phone) the crop under the bulb is narrower, and still as wide as the cone there
   const upright = m.iw <= 820 ? 11 : 15;
+  const half = Math.max(20, Math.floor(Math.min(40, bulbX - m.stand.l - upright, m.stand.r - upright - bulbX)));
+  const a = crop(bulbX - half, top, 2 * half, 30);
+  // the far end of the stand: the side farther from the bulb, inside the upright and a little more
   const right = bulbX - m.stand.l <= m.stand.r - bulbX;
   const b = crop(right ? m.stand.r - upright - 12 - 30 : m.stand.l + upright + 12, top, 30, 30);
   const bounds = { l: m.stand.l + upright, r: m.stand.r - upright };
@@ -388,7 +414,7 @@ for (const who of WHO) {
       const m = await measure(page);
       ran.shelf++;
       check(m.theme === theme, `${tag}: <html data-theme> is "${m.theme}" (wanted "${theme}")`);
-      check(!!m.stand && m.volumes === BOOKS[who], `${tag}: the stand holds ${m.volumes} book(s) (the done seed gives ${who} ${BOOKS[who]}; the Add a book slot is not counted)`);
+      check(!!m.stand && m.volumes === BOOKS[who], `${tag}: the stand holds ${m.volumes} book(s) (the seed gives ${who} ${BOOKS[who]}; the Add a book slot is not counted)`);
       check(m.titles >= 1, `${tag}: ${m.titles} spine title(s) on screen (at least 1)`);
 
       // the lamp and the plate
@@ -417,7 +443,8 @@ for (const who of WHO) {
 
       // the empty band under the stand (from 821 px, when the page does not scroll)
       if (w >= 821) {
-        if (m.scrolls) fail(`${tag}: the page scrolls (${m.scrollH} px in a ${m.ih} px window) on the done seed, so the band under the stand cannot be measured`);
+        if (m.scrolls && who === "owner" && w < 1281) info(`${tag}: the title column and two rows are higher than the window (${m.scrollH} px in ${m.ih} px)`);
+        else if (m.scrolls) fail(`${tag}: the page scrolls (${m.scrollH} px in a ${m.ih} px window), so the band under the stand cannot be measured`);
         else if (!m.stand) fail(`${tag}: no stand to measure the band from`);
         else {
           ran.band++;
@@ -468,6 +495,302 @@ for (const who of WHO) {
       }
     }
     await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------------------- the shelves in the middle of a tall wall, the lamp on its cord
+const TALL = [[1920, 1200], [1440, 900]];
+/** TALL, and one size for each other layout of the page's header above the stand (the constants of shelf.module.css). */
+const MIDDLE = [...TALL, [1300, 1000], [1100, 1000], [821, 1180]];
+/** Measures where the shelves stand on the wall, the lamp's cord and the light, and checks them. */
+async function middleCheck(page, tag) {
+  const g = await readMiddle(page);
+  ran.middle++;
+  const n = (x) => Math.round(x * 10) / 10;
+  // 18 px is where a plate starts on a wall with nothing free (.labelWrap): the shelves then stand at the top, with no more than that under them
+  const full = n(g.above) === 18 && g.below > 0 && g.below < g.above;
+  check(full || Math.abs(g.above - g.below) <= 2, `${tag}: ${n(g.above)} px free above the shelves, ${n(g.below)} px below (${full ? "no free wall" : "at most 2 apart"})`);
+  check(Math.abs(g.lampDrop) <= 1, `${tag}: the lamp's box starts ${n(g.lampDrop)} px from the first section's top (0, as with no free space)`);
+  check(Math.abs(g.cordTop) <= 1, `${tag}: the cord starts ${n(g.cordTop)} px from the stand's inner top edge (within 1)`);
+  check(g.joint >= -0.5 && g.joint <= 1.5 && g.capGap <= 1, `${tag}: the cord is unbroken down to the cap (the two parts overlap ${n(g.joint)} px; ${n(g.capGap)} px short of the cap)`);
+  check(Math.abs(g.cordOff) <= 0.5 && Math.abs(g.cordWidth - g.lampCordWidth) <= 0.1 && g.sameColour, `${tag}: one straight cord, the drawing's width, of one colour (off by ${n(g.cordOff)} px, ${n(g.cordWidth)} px wide, same colour ${g.sameColour})`);
+  check(Math.abs(g.dx) <= 2 && Math.abs(g.dy) <= 2, `${tag}: the light starts at the bulb (the bulb is ${n(g.dx)}, ${n(g.dy)} px from the cone's origin; within 2)`);
+}
+function readMiddle(page) {
+  return page.evaluate(() => {
+    const stand = document.querySelector("[data-stand]");
+    const lamp = stand.querySelector("[data-lamp]");
+    const light = stand.querySelector("[data-light]");
+    const rect = (el) => el.getBoundingClientRect();
+    const sr = rect(stand);
+    const innerTop = sr.top + stand.clientTop;
+    const innerBottom = innerTop + stand.clientHeight;
+    const label = stand.querySelector("[data-plate-row]").firstElementChild;
+    const plateTop = Math.min(...Array.from(label.children, (c) => rect(c).top));
+    const planks = Array.from(stand.querySelectorAll('[class*="lastPlank"], [class*="stand_plank"]'), (e) => rect(e).bottom);
+    const section = stand.querySelector("section");
+    const path = lamp.querySelector("path");
+    const cap = lamp.querySelector("rect");
+    const bulb = rect(lamp.querySelector("ellipse"));
+    const cord = stand.querySelector("[data-cord] path");
+    // the upper part's line: a vertical path has no width of its own, so its width is the stroke's at the drawing's scale
+    const box = cord ? rect(cord) : null;
+    const wide = cord ? (parseFloat(getComputedStyle(cord).strokeWidth) * rect(cord.ownerSVGElement).width) / 60 : 0;
+    const cr = box ? { top: box.top, bottom: box.bottom, height: box.height, width: wide, left: box.left - wide / 2 } : null;
+    const pr = rect(path);
+    // where the light's mask is centred: a probe laid out inside the light with the same two values
+    // by day the light is not drawn: show it for the length of the reading
+    const was = light.style.display;
+    light.style.display = "block";
+    const probe = document.createElement("div");
+    probe.style.cssText = "position:absolute;left:var(--lamp-at);top:var(--bulb-y);width:0;height:0";
+    light.appendChild(probe);
+    const origin = rect(probe);
+    probe.remove();
+    light.style.display = was;
+    const drawn = cord && cr.height > 0 ? cr : null;
+    return {
+      above: plateTop - innerTop,
+      below: innerBottom - (Math.max(...planks) + 6),
+      lampDrop: rect(lamp).top - rect(section).top,
+      cordTop: (drawn ? drawn.top : pr.top) - innerTop,
+      joint: drawn ? drawn.bottom - pr.top : 0,
+      capGap: rect(cap).top - pr.bottom,
+      cordOff: drawn ? drawn.left + drawn.width / 2 - (pr.left + pr.width / 2 || rect(lamp).left + rect(lamp).width / 2) : 0,
+      cordWidth: drawn ? drawn.width : (3 * rect(lamp).width) / 60,
+      lampCordWidth: (3 * rect(lamp).width) / 60,
+      sameColour: !drawn || getComputedStyle(cord).stroke === getComputedStyle(path).stroke,
+      dx: bulb.left + bulb.width / 2 - origin.left,
+      dy: bulb.top + bulb.height / 2 - origin.top,
+    };
+  });
+}
+for (const who of WHO) {
+  for (const theme of THEME) {
+    const ctx = await openContext(MIDDLE[0][0], { theme, who });
+    const page = await ctx.newPage();
+    for (const [w, h] of MIDDLE) {
+      const tag = `${BROWSER} middle ${who} ${theme} ${w}x${h}`;
+      await page.setViewportSize({ width: w, height: h });
+      if (!(await openShelf(page, tag, who))) continue;
+      await middleCheck(page, tag);
+    }
+    await ctx.close();
+  }
+}
+
+// the first-run page (the owner with no book): with a key, and without one (the notice above the stand)
+for (const keySet of WHO.includes("owner") ? [true, false] : []) {
+  for (const theme of THEME) {
+    const ctx = await openContext(MIDDLE[0][0], { theme, who: "owner" });
+    await ctx.route((url) => url.pathname === "/books" || url.pathname === "/status", untilClosed(async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch(AGAIN);
+      const body = await res.json();
+      // the fixture's worker says it replays, in a longer line than a real one: answer as a real server does
+      return route.fulfill({ response: res, json: Array.isArray(body) ? [] : { ...body, worker: { reachable: true, key_set: keySet, replay: false } } });
+    }));
+    const page = await ctx.newPage();
+    for (const [w, h] of MIDDLE) {
+      const tag = `${BROWSER} middle first-run${keySet ? "" : " no key"} ${theme} ${w}x${h}`;
+      await page.setViewportSize({ width: w, height: h });
+      await page.goto(`${WEB}/shelf`, { waitUntil: "domcontentloaded" });
+      try {
+        await page.waitForSelector('ul[aria-label="Server status"]', { timeout: 30000 });
+        if (!keySet) await page.waitForSelector('[role="alert"]', { timeout: 30000 });
+        await page.waitForLoadState("networkidle");
+        await page.evaluate(() => document.fonts.ready);
+      } catch {
+        fail(`${tag}: the first-run page did not show within 30 s`);
+        continue;
+      }
+      await middleCheck(page, tag);
+    }
+    await ctx.close();
+  }
+}
+
+// ---------------------------------------------------------------------------- the lifted spine's tag and the lamp
+/** The same volumes again and again, `n` in all, each with an id of its own. */
+const copies = (n) => (list) => (list.length ? Array.from({ length: n }, (_, i) => ({ ...list[i % list.length], id: `${list[i % list.length].id}-${i}` })) : []);
+for (const [who, theme] of ["guest", "member"].filter((w) => WHO.includes(w)).flatMap((w) => THEME.map((t) => [w, t]))) {
+  for (const h of [900, 1100]) {
+    for (const count of [1, 6]) {
+      const ctx = await openContext(1440, { theme, who });
+      await ctx.route((url) => url.pathname === "/books", untilClosed(async (route) => {
+        if (route.request().method() !== "GET") return route.fallback();
+        const res = await route.fetch(AGAIN);
+        return route.fulfill({ response: res, json: copies(count)(await res.json()) });
+      }));
+      const page = await ctx.newPage();
+      await page.setViewportSize({ width: 1440, height: h });
+      const at = `${BROWSER} tag ${who} ${theme} 1440x${h} ${count} book(s)`;
+      if (await openShelf(page, at, who)) {
+        const spines = page.locator('[data-stand] [data-stop]:not([data-stop="add"])');
+        for (let i = 0; i < (await spines.count()); i++) {
+          for (const how of ["hover", "focus"]) {
+            const spine = spines.nth(i);
+            await page.mouse.move(2, 2);
+            await page.evaluate(() => document.activeElement?.blur());
+            if (how === "hover") await spine.hover();
+            else {
+              await page.keyboard.press("Shift"); // the last input is a key, so the focus is drawn (:focus-visible)
+              await spine.focus();
+            }
+            await page.waitForTimeout(400); // the lift and the tip's fade
+            const m = await spine.evaluate((el) => {
+              const box = (e) => {
+                const r = e.getBoundingClientRect();
+                return { l: Math.round(r.left), t: Math.round(r.top), r: Math.round(r.right), b: Math.round(r.bottom), w: Math.round(r.width), h: Math.round(r.height) };
+              };
+              const tip = el.querySelector('[class*="tip"] > *');
+              const stand = el.closest("[data-stand]");
+              const parts = Array.from(stand.querySelectorAll('[data-lamp] [class*="cord"], [data-lamp] [class*="cap"], [data-lamp] [class*="shade"], [data-lamp] [class*="bulb"]')).filter((e) => e.getClientRects().length);
+              return { tip: box(tip), text: tip.textContent, shown: getComputedStyle(tip.parentElement).opacity, parts: parts.map(box), stand: box(stand) };
+            });
+            ran.tag++;
+            const tag = `${at}, spine ${i} ${how}`;
+            const hit = m.parts.filter((p) => overlap(m.tip, p));
+            check(m.shown === "1" && m.parts.length >= 4 && !hit.length, `${tag}: the tag "${m.text}" ${R(m.tip)} (opacity ${m.shown}) ${hit.length ? "CROSSES the lamp " + hit.map(R).join(" and ") : `is clear of the lamp's ${m.parts.length} parts`}`);
+            check(m.tip.l >= m.stand.l && m.tip.r <= m.stand.r && m.tip.t >= m.stand.t, `${tag}: the tag stays inside the stand ${R(m.stand)}`);
+          }
+        }
+      }
+      await ctx.close();
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------- nothing moves when the shelf arrives, however many rows
+/** What the app stored after the last visit of each person, on a stack where only the owner makes manga. */
+const SEEN = { guest: { "ps-view": "guest" }, member: { "ps-view": "member", "ps-view-shelf": "saved" }, owner: { "ps-view": "maker" } };
+/** Somebody else's manga, saved: the owner's own books in another person's name (the owner has nothing of others to save on this seed). */
+const asSaved = (list) => list.map((b) => ({ ...b, id: `${b.id}-saved`, mine: false, can_edit: false, can_make: false, saved: true, owner_handle: "writer" }));
+/** How long the second row's answer comes after the first one's, when `saved` is given. */
+const LATER = 1500;
+/**
+ * One load of `/shelf` with its API answers changed in the browser: /auth/me is held, so the loading view is read first; GET /books is
+ * answered with `books(list)` (or with a 500 when `books` is "fail"). `saved`: the second row is answered LATER, with `saved(list)` or a 500.
+ * `me` changes who the server says this is, `seen` is what the app had stored. Returns where the first plank, the plate and the lamp were on the
+ * loading view, on the page that followed and once the second row had answered, and the rows of the first shelf. null (after a FAIL) when
+ * one of them never showed.
+ */
+async function arrive(tag, who, theme, [w, h], books, { saved = null, me = null, seen = SEEN[who] } = {}) {
+  const ctx = await openContext(w, { theme, who, seen });
+  try {
+    await ctx.route((url) => url.pathname === "/auth/me" || url.pathname === "/books", untilClosed(async (route) => {
+      const req = route.request();
+      const url = new URL(req.url());
+      if (req.method() !== "GET") return route.fallback();
+      if (url.pathname === "/auth/me") {
+        await new Promise((r) => setTimeout(r, 1500));
+        if (!me) return route.fallback();
+        const res = await route.fetch(AGAIN);
+        return route.fulfill({ response: res, json: me(await res.json()) });
+      }
+      const second = url.searchParams.get("scope") === "saved" && saved !== null;
+      if (second) await new Promise((r) => setTimeout(r, LATER));
+      const say = second ? saved : books;
+      // the second row is made of the first one's books: the owner has saved nothing on this seed
+      const res = await (second ? route.fetch({ ...AGAIN, url: `${url.origin}/books` }) : route.fetch(AGAIN));
+      if (say === "fail") return route.fulfill({ response: res, status: 500, json: { detail: "made to fail by shelf-check" } });
+      return route.fulfill({ response: res, json: say(await res.json()) });
+    }));
+    const page = await ctx.newPage();
+    await page.setViewportSize({ width: w, height: h });
+    const read = () =>
+      page.evaluate(async () => {
+        await document.fonts.ready;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const stand = document.querySelector("[data-stand]");
+        const top = (el) => el?.getBoundingClientRect().top ?? null;
+        const stops = Array.from((stand.querySelector("section") ?? stand).querySelectorAll("[data-stop]"), (e) => e.offsetTop);
+        // the second row's plate: not the hidden one of a loading view that knows of one row only
+        const plates = Array.from(stand.querySelectorAll("[data-plate-row]")).filter((e) => e.getClientRects().length);
+        const lines = [...new Set(stops)];
+        return {
+          // the ones that are drawn: the loading view keeps a second row that it shows only when two are coming
+          plank: Math.min(...Array.from(stand.querySelectorAll('[class*="stand_plank"]')).filter((e) => e.getClientRects().length).map(top)),
+          plate: top(plates[0] ?? stand.querySelector("[data-plate-row]")),
+          second: top(plates[1]),
+          under: top(document.querySelector('main [class*="limitsLine"]')),
+          saved: stand.querySelectorAll('[aria-labelledby="shelf-saved"] [data-vol]').length,
+          lamp: top(stand.querySelector("[data-lamp]")),
+          stand: top(stand),
+          rows: lines.length,
+          // how many volumes stand before each row
+          starts: lines.map((t) => stops.indexOf(t)),
+        };
+      });
+    await page.goto(`${WEB}/shelf`, { waitUntil: "commit" });
+    await page.waitForSelector('main[aria-busy="true"] [data-stand] [data-plate-row]', { state: "attached", timeout: 30000 });
+    const loading = await read();
+    await page.waitForFunction(() => !!document.querySelector("main:not([aria-busy]) [data-stand] [data-plate-row]"), null, { timeout: 30000 });
+    await page.waitForTimeout(400);
+    const loaded = await read();
+    if (saved !== null) await page.waitForTimeout(LATER + 500);
+    return { loading, loaded, later: saved === null ? loaded : await read() };
+  } catch (e) {
+    fail(`${tag}: the loading view and the shelf could not both be read (${String(e.message).split("\n")[0]})`);
+    return null;
+  } finally {
+    await ctx.close();
+  }
+}
+function still(tag, a, b, { from = false, most = 1, parts = ["plank", "plate", "lamp"] } = {}) {
+  ran.steady++;
+  const d = (k) => (a[k] === null && b[k] === null ? 0 : a[k] === null || b[k] === null ? NaN : Math.round((b[k] - a[k] - (from ? b.stand - a.stand : 0)) * 10) / 10);
+  const NAMES = { plank: "the first plank", plate: "the plate", lamp: "the lamp", second: "the second plate", under: "the line under the intro", stand: "the stand" };
+  check(parts.every((k) => Math.abs(d(k)) <= most), `${tag}: ${parts.map((k) => `${NAMES[k]} moves ${d(k)} px`).join(", ")} (at most ${most})`);
+}
+const PHONE = [390, 844];
+for (const theme of THEME) {
+  for (const size of [...TALL, [1100, 1000], PHONE]) {
+    const at = `${size[0]}x${size[1]}`;
+    if (WHO.includes("owner")) {
+      const tag = `${BROWSER} steady owner ${theme} ${at}`;
+      // 60 volumes first, to learn how many this width puts on a row
+      const many = await arrive(`${tag} many books`, "owner", theme, size, copies(60));
+      if (many) {
+        const starts = many.loaded.starts;
+        let one = null;
+        for (const rows of [1, 2, 3]) {
+          // one volume on the last row; the Add a book slot is a stop too
+          const n = rows === 1 ? 2 : starts[rows - 1] + 1;
+          const got = await arrive(`${tag} ${rows} row(s)`, "owner", theme, size, copies(n));
+          if (!got) continue;
+          check(got.loaded.rows === rows, `${tag}: ${n} books stand on ${got.loaded.rows} row(s) (wanted ${rows})`);
+          // the second plate stands under one row of books, as far as the loading view can know
+          still(`${tag}, loading view to ${rows} row(s)`, got.loading, got.loaded, rows === 1 ? { parts: ["plank", "plate", "lamp", "second"] } : {});
+          if (rows === 1) one = got.loaded;
+        }
+        // the second row answers after the first
+        for (const [what, saved, volumes] of [["with volumes", (list) => asSaved(copies(3)(list)), 3], ["with nothing", () => [], 0], ["with an error", "fail", 0]]) {
+          const got = await arrive(`${tag} the second row later, ${what}`, "owner", theme, size, copies(2), { saved });
+          if (!got) continue;
+          check(got.loaded.saved === 0 && got.later.saved === volumes, `${tag}: the second row had ${got.loaded.saved} volume(s) before its answer and ${got.later.saved} after (wanted 0 and ${volumes})`);
+          still(`${tag}, the second row answers later ${what}`, got.loaded, got.later, { parts: ["plank", "plate", "lamp", "second", "under", "stand"] });
+        }
+        const bare = await arrive(`${tag} failed load`, "owner", theme, size, "fail");
+        // the error band pushes the whole stand down, so the places are compared on the stand
+        if (bare && one) still(`${tag}, the bare stand (Try again) to 1 row, on the stand`, bare.loaded, one, { from: true });
+      }
+    }
+    if (WHO.includes("member")) {
+      const tag = `${BROWSER} steady member ${theme} ${at}`;
+      const got = await arrive(`${tag} one saved row`, "member", theme, size, (list) => list);
+      if (got) {
+        check(got.loaded.saved === BOOKS.member, `${tag}: the saved row holds ${got.loaded.saved} volume(s) (the seed gives ${BOOKS.member})`);
+        still(`${tag}, loading view to the saved row`, got.loading, got.loaded, { parts: ["plank", "plate"] });
+      }
+      const maker = await arrive(`${tag} first run`, "member", theme, size, () => [], { me: (b) => ({ ...b, can_make: true, making: "open" }), seen: { "ps-view": "maker", "ps-view-shelf": "first" } });
+      if (maker) still(`${tag}, loading view to the first run`, maker.loading, maker.loaded, { most: 4, parts: ["plank", "plate", "lamp", "second"] });
+    }
+    if (WHO.includes("guest")) {
+      const tag = `${BROWSER} steady guest ${theme} ${at}`;
+      const got = await arrive(`${tag} empty public shelf`, "guest", theme, size, () => []);
+      if (got) still(`${tag}, loading view to the empty public shelf`, got.loading, got.loaded);
+    }
   }
 }
 
@@ -753,7 +1076,7 @@ async function twoTabsCase(who, w, theme) {
  * Two tabs, and the one that follows has no lamp: page A on a book page (no lamp and no Settings there, so nothing of useTheme.ts runs
  * in A), the lamp pressed in tab B. A's data-theme and its browser-bar meta (the first theme-color meta of the head, ours) change at
  * once: one listener for the whole tab follows the other tab on every page (lib/theme.ts keepThemeColor). Then A makes a client move
- * to `/` (Next.js rebuilds the head's metas there): A's theme, its meta and its lamp's name are still the new theme, at once and 1 s later.
+ * to `/shelf` (Next.js rebuilds the head's metas there): A's theme, its meta and its lamp's name are still the new theme, at once and 1 s later.
  */
 async function bookTabCase(who, w, theme) {
   const tag = `lamp ${who} ${w} ${theme} two tabs, A on a book page`;
@@ -798,16 +1121,16 @@ async function bookTabCase(who, w, theme) {
     check(c.n === 1, `${tag}: A's data-theme changed exactly once (${c.n} change(s): ${c.path})`);
     // A makes a client move to the shelf: Next.js rebuilds the head's metas; the theme, the meta and the lamp's name stay the new theme
     await a.bringToFront();
-    await a.evaluate(() => window.next.router.push("/"));
+    await a.evaluate(() => window.next.router.push("/shelf"));
     try {
-      await a.waitForFunction(() => location.pathname === "/" && !!document.querySelector("[data-stand] button[data-lamp]"), null, { timeout: 30000 });
+      await a.waitForFunction(() => location.pathname === "/shelf" && !!document.querySelector("[data-stand] button[data-lamp]"), null, { timeout: 30000 });
     } catch {
-      return fail(`${tag}: A's client move to / did not show the shelf with its lamp within 30 s`);
+      return fail(`${tag}: A's client move to /shelf did not show the shelf with its lamp within 30 s`);
     }
     for (const when of ["at once", "1 s later"]) {
       if (when !== "at once") await a.waitForTimeout(1000);
       const s = await look();
-      check(s.theme === next && s.first?.id === "ps-theme-color" && s.first?.content === COLOUR[next] && s.name === NAME[next], `${tag}: after A's client move to /, ${when}: data-theme "${s.theme}", first theme-color meta ${JSON.stringify(s.first)}, lamp "${s.name}" (wanted "${next}", ps-theme-color ${COLOUR[next]}, "${NAME[next]}")`);
+      check(s.theme === next && s.first?.id === "ps-theme-color" && s.first?.content === COLOUR[next] && s.name === NAME[next], `${tag}: after A's client move to /shelf, ${when}: data-theme "${s.theme}", first theme-color meta ${JSON.stringify(s.first)}, lamp "${s.name}" (wanted "${next}", ps-theme-color ${COLOUR[next]}, "${NAME[next]}")`);
     }
   } finally {
     await ctx.close();
@@ -904,7 +1227,7 @@ async function lampSection() {
 await lampSection();
 
 // ---------------------------------------------------------------------------- the end
-const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight };
+const expected = { shelf: true, overlap: true, titles: true, band: wantBand, keys: wantKeys, light: wantLight, middle: true, steady: true, tag: WHO.includes("guest") || WHO.includes("member") };
 for (const [kind, want] of Object.entries(expected)) {
   if (want && ran[kind] === 0) fail(`the "${kind}" check never ran in this run (nothing was measured)`);
 }

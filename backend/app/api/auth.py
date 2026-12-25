@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import RedirectResponse
 
-from app import access, accounts, deletion, google, samples
+from app import access, accounts, deletion, free_pages, google, relay, samples
 from app.documents import AuthFlow, User, as_utc, utcnow
 from app.sessions import (
     clear_session_cookie,
@@ -116,7 +116,11 @@ async def _finish(outcome: _Outcome, state: Optional[str], code: Optional[str], 
     if result.outcome == "closed":
         outcome.word = "closed"
     elif result.outcome == "ok" and result.user is not None:
-        outcome.session_token = await create_session(str(result.user.id), utcnow())
+        token = await create_session(str(result.user.id), utcnow())
+        if await User.get(result.user.id) is None:  # the account was deleted while this sign-in ran
+            await end_session(token)
+            return
+        outcome.session_token = token
         outcome.word = "ok"
         log.info("sign-in ok user=%s", result.user.id)
 
@@ -148,6 +152,23 @@ async def callback(
 
 # --- who am I, profile, sign out ---
 
+
+async def _free_view(user: Optional[User]) -> Optional[dict]:
+    """What is left of the free pages. None for a guest and for the site owner, who has no limit."""
+    if user is None or access.is_site_owner(user):
+        return None
+    now = utcnow()
+    limit, left = get_settings().free_pages_per_account, free_pages.pages_left(user)
+    _, goes_on_left = await free_pages.left_today(user, now)
+    return {
+        "limit": limit,
+        "used": limit - left,
+        "left": left,
+        "goes_on_left": goes_on_left,
+        "resets_at": free_pages.next_reset(now).isoformat(),
+    }
+
+
 @router.get("/me")
 async def me(request: Request, response: Response) -> dict:
     """Who is asking. A guest, or a dead cookie, is `user: null` (never an error). A signed-in person gets
@@ -158,11 +179,17 @@ async def me(request: Request, response: Response) -> dict:
     token = request.cookies.get(session_cookie_name())
     if user is not None and token:
         set_session_cookie(response, token)
+    can_make, own_key = access.can_make(user), access.can_use_own_key(user)
     return {
         "user": accounts.user_view(user, utcnow()) if user is not None else None,
         "signup": settings.signup_mode,
         "google": settings.google_configured,
-        "can_make": access.can_make(user),
+        "making": settings.making,
+        "can_make": can_make,
+        "free": await _free_view(user),
+        "own_key": own_key and can_make,  # whether they can start with one
+        # their run on a key of their own that is at work or waits: the page answers its calls (app/relay.py)
+        "own_key_run": await relay.run_of(str(user.id)) if own_key else None,
         # the delete route refuses a row whose STORED role is owner, whatever the owner address says now,
         # and a row that owns the installed sample
         "can_delete": user is not None and user.role != "owner" and not await samples.owns_installed_sample(user),
@@ -236,10 +263,11 @@ class DeleteBody(BaseModel):
 
 @router.post("/delete")
 async def delete_me(body: DeleteBody, request: Request, response: Response) -> dict:
-    """Delete the signed-in person's account: their books with everything that hangs on them, their sessions and the
-    person. The person types their handle to confirm. The owner account is not deleted here: the stored role is
-    what is checked, so a row that was ever the owner's is never lost by mistake. A row that owns the installed
-    sample is refused too: after the owner address changes, the old row is a member that still holds the sample."""
+    """Delete the signed-in person's account (``deletion.delete_account``): the person, their sessions and all that
+    names them. Processed books are kept with no owner; the others are deleted. The person types their handle to
+    confirm. The owner account is not deleted here: the stored role is what is checked, so a row that was ever the
+    owner's is never lost by mistake. A row that owns the installed sample is refused too: after the owner address
+    changes, the old row is a member that still holds the sample."""
     user = access.require_user(await access.current_user(request))
     if user.role == "owner":
         raise HTTPException(status_code=409, detail="The owner account can't be deleted here.")

@@ -5,14 +5,18 @@ Needs a MongoDB at $TEST_MONGODB_URL (throwaway database); skipped if none is re
 
 from __future__ import annotations
 
+import hashlib
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import fitz
+import pytest
 
-from helpers import api_client, make_user, owner_client, run_scenario, sign_in
+from helpers import api_client, claim_next, make_user, owner_client, run_scenario, sign_in, untitled_pdf
 from test_preflight import needs_mongo
 
 OWNER = "owner@example.test"
+DRAWN = datetime(2026, 12, 1, tzinfo=timezone.utc)
 
 
 def _pdf(text: str = "one") -> bytes:
@@ -40,16 +44,19 @@ async def _member(**fields):
     return await make_user("member", **fields)
 
 
-async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, **fields):
-    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it."""
+async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=None, with_pdf=False, feed_at=DRAWN, **fields):
+    """A parsed book straight in the database. `with_pdf` also stores a real PDF where the app reads it, each one with
+    the hash in its name unless `pdf_hash` says another. `feed_at`: since when it has a first page; None: it never had one, so
+    others do not see it."""
     from app.documents import LibraryBook
     from app.settings import get_settings
 
-    pdf_hash = pdf_hash or uuid.uuid4().hex
+    pdf = _pdf(title) + b"\n%" + uuid.uuid4().hex.encode()  # a comment at its end: no two are the same
+    pdf_hash = pdf_hash or hashlib.sha256(pdf).hexdigest()
     path = get_settings().pdf_dir / f"{pdf_hash}.pdf"
     if with_pdf:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(_pdf(title))
+        path.write_bytes(pdf)
     book = LibraryBook(
         title=title,
         pdf_hash=pdf_hash,
@@ -60,6 +67,7 @@ async def _insert_book(owner, visibility="public", *, title="A book", pdf_hash=N
         section_count=1,
         owner_id=str(owner.id) if owner is not None else None,
         visibility=visibility,
+        feed_at=feed_at,
         **fields,
     )
     await book.insert()
@@ -90,7 +98,7 @@ def test_a_member_cannot_upload_yet(monkeypatch, tmp_path):
         member = await _member()
         async with api_client(app, token=await sign_in(member)) as api:
             refused = await api.post("/upload", files=_file(_pdf()))
-        assert refused.status_code == 403 and refused.json() == {"detail": "Making your own manga opens soon."}
+        assert refused.status_code == 403 and refused.json() == {"detail": "Making manga is only open to the site owner right now."}
         assert await LibraryBook.find_all().count() == 0
         assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
 
@@ -191,13 +199,13 @@ def test_the_shared_pdf_is_written_once_through_a_temporary_file(monkeypatch, tm
     async def scenario():
         import os
 
-        from app.api import library
+        from app import uploads
         from app.main import app
         from app.settings import get_settings
 
         moves = []
         real_replace = os.replace
-        monkeypatch.setattr(library.os, "replace", lambda src, dst: (moves.append((str(src), str(dst))), real_replace(src, dst))[1])
+        monkeypatch.setattr(uploads.os, "replace", lambda src, dst: (moves.append((str(src), str(dst))), real_replace(src, dst))[1])
         data = _pdf()
         first = await make_user("owner")
         async with api_client(app, token=await sign_in(first)) as api:
@@ -338,8 +346,39 @@ def test_the_pdf_image_is_never_publicly_cached(monkeypatch, tmp_path):
             for _ in range(2):  # the first answer draws the page, the second reads it back from the cache
                 response = await api.get(f"/books/{book.id}/pdf/page/1")
                 assert response.status_code == 200 and response.headers["content-type"] == "image/png"
-                assert response.headers["cache-control"] == "private, max-age=604800"
+                assert response.headers["cache-control"] == "private, no-cache"
                 assert "Cookie" in [part.strip() for part in response.headers["vary"].split(",")]
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+@needs_mongo
+def test_only_the_person_who_has_a_book_makes_it_public(monkeypatch, tmp_path):
+    """The site owner may make a member's book private, and cannot make one public."""
+
+    async def scenario():
+        from app.documents import LibraryBook
+        from app.main import app
+
+        owner, member = await make_user("owner"), await _member()
+        theirs = await _insert_book(member, "public", title="theirs")
+        own = await _insert_book(owner, "private", title="own")
+        ownerless = await _insert_book(None, "private", title="from before accounts")
+        refused = (403, {"detail": "Only the person who made this book can make it public."})
+
+        async def switch(api, book, to):
+            answer = await api.post(f"/books/{book.id}/visibility", json={"visibility": to})
+            stored = (await LibraryBook.get(book.id)).visibility
+            return (answer.status_code, answer.json() if answer.status_code != 200 else answer.json()["visibility"]), stored
+
+        async with api_client(app, token=await sign_in(owner)) as site, api_client(app, token=await sign_in(member)) as api:
+            assert await switch(site, theirs, "public") == (refused, "public")  # nor when it is public already
+            assert await switch(site, theirs, "private") == ((200, "private"), "private")
+            assert await switch(site, theirs, "public") == (refused, "private")
+            assert await switch(api, theirs, "public") == ((200, "public"), "public")
+            assert await switch(site, own, "public") == ((200, "public"), "public")
+            # a book with no owner is private to the site owner whatever is stored
+            assert await switch(site, ownerless, "public") == ((200, "private"), "public")
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -474,7 +513,7 @@ def test_a_member_cannot_start_any_run(monkeypatch, tmp_path):
         async with api_client(app, token=await sign_in(member)) as api:
             for url in starters:
                 refused = await api.post(url)
-                assert refused.status_code == 403 and refused.json() == {"detail": "Making your own manga opens soon."}, url
+                assert refused.status_code == 403 and refused.json() == {"detail": "Making manga is only open to the site owner right now."}, url
             # the member may still stop their own run
             assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200
         assert await GenerationJob.find_all().count() == jobs and await Edition.find_all().count() == editions
@@ -484,8 +523,9 @@ def test_a_member_cannot_start_any_run(monkeypatch, tmp_path):
     _run(monkeypatch, tmp_path, scenario)
 
 
+@pytest.mark.parametrize("making", ["owner", "open"])
 @needs_mongo
-def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
+def test_runs_record_lane_and_starter(monkeypatch, tmp_path, making):
     async def scenario():
         from app.documents import Edition, EditionPage
         from app.main import app
@@ -517,7 +557,7 @@ def test_runs_record_lane_and_starter(monkeypatch, tmp_path):
                 seen.add(str(job.id))
             assert (await Edition.get(edition.id)).started_by == me  # the edition keeps the person who made it
 
-    _run(monkeypatch, tmp_path, scenario)
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING=making)
 
 
 @needs_mongo
@@ -538,7 +578,8 @@ def test_the_owner_uploading_a_pdf_a_book_with_no_owner_holds_gets_that_book(mon
         body = response.json()
         assert body["cached"] is True and body["book"]["id"] == str(old.id)
         assert await LibraryBook.find_all().count() == 1 and await GenerationJob.find_all().count() == 0
-        assert not _pdf_dir(tmp_path).exists() or not any(_pdf_dir(tmp_path).iterdir())
+        # its file was not there, and the upload brings it back
+        assert [(file.name, file.read_bytes()) for file in _pdf_dir(tmp_path).iterdir()] == [(f"{old.pdf_hash}.pdf", data)]
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -585,12 +626,15 @@ def test_the_draw_estimate_is_money_and_a_reader_does_not_see_it(monkeypatch, tm
         edition = await _insert_edition(book, status="awaiting_plan_review")
         url = f"/editions/{edition.id}"
         async with api_client(app, token=await sign_in(site_owner)) as api:
-            assert (await api.get(url)).json()["draw_estimate_usd"] == draw_cost_range(2)
+            body = (await api.get(url)).json()
+            assert body["draw_estimate_usd"] == draw_cost_range(2) == {"low": 0.04, "high": 0.07}
+            assert body["own_draw_estimate_usd"] == {"low": 0.02, "high": 0.04}  # with a key of their own: half of it
         for token in (None, await sign_in(member)):
             async with api_client(app, token=token) as api:
                 body = (await api.get(url)).json()
-                assert body["status"] == "awaiting_plan_review" and body["reduced"] is True and body["draw_estimate_usd"] is None
-                assert (await api.get(f"/books/{book.id}/editions")).json()[0]["draw_estimate_usd"] is None
+                assert body["status"] == "awaiting_plan_review" and body["reduced"] is True
+                listed = (await api.get(f"/books/{book.id}/editions")).json()[0]
+                assert [view[f"{kind}draw_estimate_usd"] for view in (body, listed) for kind in ("", "own_")] == [None] * 4
 
     _run(monkeypatch, tmp_path, scenario)
 
@@ -695,7 +739,8 @@ def test_the_shelf_list_hides_what_the_reduced_views_hide(monkeypatch, tmp_path)
                 assert shown["error"] is None, (who, scope)
                 assert latest["status"] == "failed" and latest["page_total"] == 2 and latest["pages_accepted"] == 2, (who, scope)  # the shape stays
                 # nothing of the reduced edition view's money, policy, error text or timings is on the shelf
-                assert set(latest) == {"id", "status", "page_total", "pages_accepted", "pages_failed", "provider_stop"}, (who, scope)
+                assert set(latest) == {"id", "status", "page_total", "pages_accepted", "pages_failed", "provider_stop", "go_on", "go_on_lanes"}, (who, scope)
+                assert latest["go_on"] is None and latest["go_on_lanes"] is None, (who, scope)
                 assert not {"totals", "policy", "timings", "events", "draw_estimate_usd"} & set(shown), (who, scope)
                 assert "0.42" not in str(shown) and "the key was refused" not in str(shown) and "the drawing broke" not in str(shown), (who, scope)
 
@@ -834,5 +879,155 @@ def test_a_reader_does_not_see_why_a_page_failed(monkeypatch, tmp_path):
             listed, single = failed_in_list((await api.get(list_url)).json()), (await api.get(page_url)).json()
         assert listed["error"] == "the plan's token limit is used up"
         assert single["error"] == {"message": "the plan's token limit is used up", "code": "PROVIDER_LIMIT"}
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+FILE_NAME, FROM_FILE_NAME = "Jane_Example-diary.pdf", "Jane Example diary"
+
+
+@pytest.mark.parametrize("uploader", ["member", "owner"])
+@needs_mongo
+def test_others_never_see_a_title_made_from_a_file_name(monkeypatch, tmp_path, uploader):
+    """A member's books, and the site owner's copy of the sample PDF: the one case where others reach ``pdf/info``."""
+
+    async def scenario():
+        from app import samples
+        from app.documents import Edition, EditionArtifact, LibraryBook
+        from app.feed import enter_feed
+        from app.jobs.runner import execute
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        me = site_owner if uploader == "owner" else await make_user("member")
+        other = await make_user("member", email="writer@example.test", handle="writer")
+        pdfs = {"failed": _pdf("too little to read"), "no title found": untitled_pdf("second"), "not read yet": untitled_pdf("third")}
+        if uploader == "owner":
+            hashes = frozenset(hashlib.sha256(data).hexdigest() for data in pdfs.values())
+            monkeypatch.setattr(samples, "sample_hashes", lambda: hashes)
+        books = {}
+        async with api_client(app, token=await sign_in(me)) as api:
+            for state, data in pdfs.items():
+                answer = (await api.post("/upload", files=_file(data, FILE_NAME))).json()
+                assert answer["book"]["title"] == FROM_FILE_NAME  # the uploader's own answer
+                books[state] = answer["book"]["id"]
+                if state != "not read yet":
+                    await execute(await claim_next())
+        statuses = [(await LibraryBook.get(book_id)).status for book_id in books.values()]
+        assert statuses == ["failed", "parsed", "uploaded"]
+
+        editions = {}
+        for state, book_id in books.items():
+            edition = Edition(book_id=book_id, status="complete")
+            await edition.insert()
+            await EditionArtifact(
+                edition_id=str(edition.id), kind="understanding", schema_id="s", content_hash="h", receipt={},
+                content={"title": FROM_FILE_NAME, "sections": [], "cast": []},  # as notes made before this held it
+            ).insert()
+            editions[state] = str(edition.id)
+            await enter_feed(book_id, editions[state], DRAWN)  # others see none of them before that
+
+        source_is_open = uploader == "owner"
+        viewers = [(None, False), (other, False), (me, True), (site_owner, True)]
+        for viewer, may_see in viewers:
+            wanted = FROM_FILE_NAME if may_see else "Untitled book"
+            async with api_client(app, token=await sign_in(viewer) if viewer else None) as api:
+                shelf = (await api.get("/books", params={"scope": "public"})).json()
+                assert [row["title"] for row in shelf] == [wanted] * 3
+                for state, book_id in books.items():
+                    said = [
+                        await api.get(f"/books/{book_id}"),
+                        await api.get(f"/books/{book_id}/editions"),
+                        await api.get(f"/books/{book_id}/parts"),
+                        await api.get(f"/editions/{editions[state]}"),
+                    ]
+                    assert said[0].json()["title"] == wanted, state
+                    assert said[3].json()["book"]["title"] == wanted, state
+                    info = await api.get(f"/books/{book_id}/pdf/info")
+                    if may_see or source_is_open:
+                        assert info.json()["title"] == wanted, state
+                        said.append(info)
+                    else:
+                        assert info.status_code == 404, state
+                    if not may_see:
+                        assert all("Jane" not in answer.text for answer in said), state
+
+    run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_ownership", OWNER_EMAIL=OWNER, MAKING="open")
+
+
+@needs_mongo
+def test_a_stop_between_the_approval_and_its_job_is_not_reported_as_done(monkeypatch, tmp_path):
+    async def scenario():
+        from app import starts
+        from app.documents import Edition, GenerationJob
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        book = await _insert_book(site_owner, "public")
+        edition = await _insert_edition(book, "awaiting_plan_review")
+        real, stops = starts._Start._make_job, []
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+
+            async def stop_first(*args):
+                stops.append(await api.post(f"/editions/{edition.id}/cancel"))
+                return await real(*args)
+
+            monkeypatch.setattr(starts._Start, "_make_job", stop_first)
+            assert (await api.post(f"/editions/{edition.id}/approve-plan")).status_code == 200
+            assert stops[0].status_code == 409
+            assert stops[0].json() == {"detail": "It was started at the same moment. Press Stop again if you still want to stop it."}
+            assert (await api.post(f"/editions/{edition.id}/cancel")).status_code == 200  # again, as it says
+        assert (await Edition.get(edition.id)).status == "cancelled"
+        assert await GenerationJob.find(GenerationJob.status == "queued").count() == 0
+
+    _run(monkeypatch, tmp_path, scenario)
+
+
+class _Died(BaseException):
+    """The process is gone: no handler of the request runs."""
+
+
+async def _approval_cut_off(monkeypatch, api, edition, *, job_made: bool):
+    """``approve-plan`` dies after it claimed the edition: before its job is made, or right after."""
+    from app import starts
+
+    async def die(*args):
+        raise _Died()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(starts._Start, "_confirm" if job_made else "_make_job", die)
+        with pytest.raises(BaseException):
+            await api.post(f"/editions/{edition.id}/approve-plan")
+
+
+@pytest.mark.parametrize("job_made", [False, True])
+@needs_mongo
+def test_stop_works_again_when_an_approval_died_half_way(monkeypatch, tmp_path, job_made):
+    async def scenario():
+        from app.documents import Edition, EditionPage, GenerationJob, utcnow
+        from app.main import app
+
+        site_owner = await make_user("owner")
+        edition = await _insert_edition(await _insert_book(site_owner, "public"), "awaiting_plan_review")
+        await EditionPage.get_motor_collection().update_one({"page_number": 2}, {"$set": {"status": "drawing"}})
+
+        async with api_client(app, token=await sign_in(site_owner)) as api:
+            await _approval_cut_off(monkeypatch, api, edition, job_made=job_made)
+            assert (await Edition.get(edition.id)).status == "queued"
+
+            if not job_made:  # the approval may still be on its way
+                young = await api.post(f"/editions/{edition.id}/cancel")
+                assert young.status_code == 409 and (await Edition.get(edition.id)).status == "queued"
+                await Edition.get_motor_collection().update_one(
+                    {"_id": edition.id}, {"$set": {"updated_at": utcnow() - timedelta(minutes=2)}}
+                )
+            stopped = await api.post(f"/editions/{edition.id}/cancel")
+            assert stopped.status_code == 200 and stopped.json()["status"] == "cancelled", stopped.text
+            assert (await EditionPage.find_one(EditionPage.page_number == 2)).status == "pending"
+            assert await GenerationJob.find({"status": {"$in": ["queued", "running"]}}).count() == 0
+
+            resumed = await api.post(f"/editions/{edition.id}/resume")
+            assert resumed.status_code == 200 and resumed.json()["job"]["status"] == "queued"
 
     _run(monkeypatch, tmp_path, scenario)

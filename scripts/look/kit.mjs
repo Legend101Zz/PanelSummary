@@ -19,6 +19,22 @@ export function launchChrome(extra = {}, chromium = createRequire(new URL("../..
   return chromium.launch({ executablePath: CHROME_QUIET, headless: true, ...extra });
 }
 
+/**
+ * Around a route callback that asks the server itself (`route.fetch()`). The app asks again and again, so such a call can still be out when the
+ * script closes the page: the library then throws inside the callback, where nothing catches it, and the script ends with no result. Nobody waits
+ * for that answer: the callback ends quietly, but only when its page is closed. Any other error, and this one on an open page, is thrown as before.
+ */
+export const untilClosed = (callback) => async (route, request) => {
+  try {
+    return await callback(route, request);
+  } catch (error) {
+    const page = route.request().frame().page();
+    // "... has been closed", "Request context disposed." or "Response has been disposed" can come a moment before the page says it is closed
+    if (!page.isClosed() && /has been closed|disposed/.test(String(error))) await page.waitForEvent("close", { timeout: 2000 }).catch(() => {});
+    if (!page.isClosed()) throw error;
+  }
+};
+
 const API = (process.env.LOOK_API ?? "http://localhost:8000").replace(/\/+$/, "");
 export const HAPPY = "1299c0bd0f84fc7722eeb820";
 export const PRIVATE_TITLE = "Private Fixture Tales";
@@ -210,6 +226,7 @@ export function stackProblem(seen) {
   const happy = seen.books.find((b) => b.id === HAPPY);
   if (!happy?.latest_edition || !["completed_with_failures", "complete"].includes(happy.latest_edition.status)) return "the Happy Prince book is not finished: seed the state done or complete";
   if (happy.visibility !== "public") return "the Happy Prince book is not public";
+  if (happy.undrawn !== false) return "the Happy Prince book is not in the feed, so a guest and a member cannot see it (undrawn): seed the fixture again";
   return null;
 }
 

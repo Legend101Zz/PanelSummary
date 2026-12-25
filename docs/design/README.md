@@ -132,7 +132,7 @@ The design decided these. Do not open them again.
 - One family: Bricolage Grotesque, self-hosted, with tabular figures for every time and cost. (v0.2; replaced in v0.4, see above: Dela Gothic One, Anton and Zen Kaku Gothic New.)
 - Signature move: the tone strip (one segment for each planned page).
 - Theme setting: Light, Dark or "Use the system setting". The default is the system setting.
-- Routes: the shelf is at `/`. The first run replaces the empty shelf at `/`. The landing page is at `/welcome`. Settings is at `/settings`.
+- Routes: the shelf is at `/shelf` (v0.4; it was at `/`, which now leads a visitor to `/feed` and a signed-in person to their shelf). The first run replaces the empty shelf there. The landing page is at `/welcome`. Settings is at `/settings`.
 
 Owner decisions of 10 October 2026:
 

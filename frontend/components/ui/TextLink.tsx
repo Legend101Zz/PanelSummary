@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { ArrowLeftIcon } from "./icons";
 import { cx } from "./cx";
 import styles from "./TextLink.module.css";
@@ -24,6 +25,7 @@ export function TextLink({ href, children, kind = "inline", current = false, men
   return (
     <Link
       href={href}
+      prefetch={fetchAhead(href)}
       {...rest}
       aria-current={kind === "nav" && current ? "page" : rest["aria-current"]}
       className={cx(styles.link, kind !== "nav" && styles.lined, kind === "nav" && styles.nav, kind === "nav" && menuRow && styles.navMenu, kind === "back" && styles.back, kind === "secondary" && styles.secondary, className)}

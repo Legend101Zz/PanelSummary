@@ -144,11 +144,51 @@ BASIS_MEASURED_MODEL = _M3  # kept for older readers
 MEASURED_POLICIES = frozenset(run.policy for run in FIT_RUNS)
 
 
-def _budget(words: int, sections: int) -> tuple[int, int]:
-    """The page budget the plan goal enforces (adaptation-plan.ts pageBudget), without claims."""
-    minimum = max(sections * 2, round(words / 650), 3)
+def page_budget(words: float, sections: int, core_claims: int = 0) -> tuple[int, int]:
+    """The page budget the plan goal enforces (adaptation-plan.ts pageBudget). An estimate knows no claims yet."""
+    minimum = max(sections * 2, math.ceil(core_claims / 3), round(words / 650), 3)
     maximum = max(minimum + 2, min(140, round(words / 260)))
     return minimum, maximum
+
+
+OWN_KEY_PLAN_MARGIN = 1.5
+
+# The goal rounds a half up and Python to the even number: with this thousandth every half goes up here too.
+_AS_THE_GOAL_ROUNDS = 0.001
+
+
+def most_pages(words: int, sections: int, left: int) -> int:
+    """The most pages that a free manga of such a text gets, for somebody with ``left`` pages left. One number for what
+    the person is told, what the day holds the money for and what the plan may have."""
+    return min(left, page_budget(words + _AS_THE_GOAL_ROUNDS, sections)[1])
+
+
+def free_plan_pages(words: int, sections: int, left: int, *, core_claims: int = 0) -> dict[str, int]:
+    """What the plan goal is told of its page budget in a free run. Many core claims would give it more pages than were
+    promised: the maximum stays. The rest is the goal's own when its own maximum fits; its range is two wide or more.
+
+    A cut plan has the same room below its most: the goal refuses a plan outside the two numbers, and every refusal is a
+    paid turn. So neither the claims nor a long text raise the minimum to the maximum. The plan aims for the most."""
+    most = most_pages(words, sections, left)
+    if page_budget(words + _AS_THE_GOAL_ROUNDS, sections, core_claims)[1] <= most:
+        return {"max": most}
+    minimum, _ = page_budget(words + _AS_THE_GOAL_ROUNDS, sections)
+    return {"min": max(1, min(minimum, most - 2)), "max": most, "target": most}
+
+
+def own_key_most_pages(words: int, sections: int) -> int:
+    """The most pages that a plan of such a text may have when it is drawn with a person's own key. The goal gives a page
+    to every three core claims, and in such a run the claims come from a stranger's browser. In 71 real understandings
+    they made the budget of the text up to 1.36 times as large."""
+    return math.ceil(OWN_KEY_PLAN_MARGIN * page_budget(words + _AS_THE_GOAL_ROUNDS, sections)[1])
+
+
+def own_key_plan_pages(words: int, sections: int, *, core_claims: int) -> dict[str, int] | None:
+    """What the plan goal is told of its page budget in such a run. None: nothing, it uses its own, as for the site owner."""
+    most = own_key_most_pages(words, sections)
+    if page_budget(words + _AS_THE_GOAL_ROUNDS, sections, core_claims)[1] <= most:
+        return None
+    return {"min": page_budget(words + _AS_THE_GOAL_ROUNDS, sections)[0], "max": most, "target": most}
 
 
 def check_limits(
@@ -179,19 +219,21 @@ def check_limits(
     return reasons
 
 
+def high_cost(source_words: int, pages: int, *, reading: bool = True) -> float:
+    """The dear end of what ``pages`` pages cost. ``reading=False``: the understanding and the plan are paid for."""
+    return ((COST_PER_KWORD * (source_words / 1000) if reading else 0) + COST_PER_PAGE * pages) * COST_HIGH_FACTOR
+
+
 def estimate(source_words: int, sections: int) -> dict[str, Any]:
     """Ranges for manga pages, cost and time. Pure function of the parsed size."""
     kwords = source_words / 1000
-    budget_min, budget_max = _budget(source_words, sections)
+    budget_min, budget_max = page_budget(source_words, sections)
     pages_low = min(budget_max, max(budget_min, math.floor(PAGES_PER_KWORD_LOW * kwords)))
     pages_high = min(budget_max, math.ceil(PAGES_PER_KWORD_HIGH * kwords))
     pages_high = max(pages_high, pages_low)
 
-    def cost(pages: int) -> float:
-        return COST_PER_KWORD * kwords + COST_PER_PAGE * pages
-
-    cost_low = cost(pages_low) * COST_LOW_FACTOR
-    cost_high = cost(pages_high) * COST_HIGH_FACTOR
+    cost_low = (COST_PER_KWORD * kwords + COST_PER_PAGE * pages_low) * COST_LOW_FACTOR
+    cost_high = high_cost(source_words, pages_high)
 
     base = FIRST_PAGE_S_PER_WORD * source_words
     first_low = (base + FIRST_PAGE_BASE_S_LOW) * (1 - MARGIN)
@@ -227,6 +269,12 @@ def draw_cost_range(pages: int) -> dict[str, float]:
         "high": round(DRAW_COST_PER_PAGE_HIGH * pages, 2),
     }
 
+
+# What a run on a person's own key takes of their connection. Each request comes down to their tab and goes up to the
+# provider, with every picture of the page before it (400 KB each). Worked out from the turns of 1,286 real pages: 4.3 MB
+# a page (3.2 to 5.9 from one manga to another), and 11 MB for the reading and the plan. Rounded outward.
+OWN_KEY_MB_PER_PAGE = 5
+OWN_KEY_MB_TO_READ = 12
 
 BASIS_SHORT = "Estimate at MiniMax-M3 rates, not a bill."
 

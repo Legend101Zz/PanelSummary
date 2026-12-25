@@ -127,6 +127,7 @@ describe("choose sections", () => {
     const r = generateOffReason({ bookStatus: "parsed", blocked: true, choiceIncomplete: false, overLimit: false });
     expect(r).not.toContain("Generate manga");
     expect(generateOffReason({ bookStatus: "parsed", blocked: false, choiceIncomplete: false, overLimit: false })).toBeNull();
+    expect(generateOffReason({ bookStatus: "failed", blocked: false, choiceIncomplete: false, overLimit: false })).toBe("Off because the PDF could not be read.");
     expect(generateOffReason({ bookStatus: "uploaded", blocked: false, choiceIncomplete: false, overLimit: false })).toBe("Available when the PDF is read.");
   });
 });
@@ -139,6 +140,9 @@ describe("action errors", () => {
     expect(actionErrorText("generate", "Can't reach the PanelSummary server.", 0)).toBe("Generate did not start. Check that the server is running, then try again.");
     expect(actionErrorText("generate", "A run is not finished.", 409)).toContain("Nothing was started and nothing was spent.");
     expect(actionErrorText("redraw", "Nope", 409, 4)).toBe("Page 4 could not be drawn again. Nope. Try again in a moment.");
+    // trying again does not help a person who signed out, or who may not do this
+    expect(actionErrorText("resume", "Sign in first.", 401)).toBe("Drawing could not be resumed. Sign in first.");
+    expect(actionErrorText("cancel", "This manga belongs to someone else.", 403)).toBe("Drawing could not be stopped. This manga belongs to someone else.");
   });
 });
 
@@ -363,7 +367,7 @@ describe("the page's own 'Stopping' gives way to what a later read says", () => 
 
 describe("the words of a failed Stop say only what the answer proves", () => {
   it("the server said no: it could not be stopped, with the reason", () => {
-    expect(stopErrorText(new ApiError("The plan was approved at the same moment. Stop the edition again.", 409))).toBe("Drawing could not be stopped. The plan was approved at the same moment. Stop the edition again. Try again in a moment.");
+    expect(stopErrorText(new ApiError("It was started at the same moment. Press Stop again if you still want to stop it.", 409))).toBe("Drawing could not be stopped. It was started at the same moment. Press Stop again if you still want to stop it. Try again in a moment.");
   });
   it.each([0, 408, 500, 502, 504])("no clear answer (%i): it may have been stopped, so it does not say that it could not be", (status) => {
     expect(stopErrorText(new ApiError("Bad gateway", status))).toBe(STOP_UNSURE);

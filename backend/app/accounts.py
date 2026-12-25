@@ -6,6 +6,7 @@ The first change is free; after that a person may change it once in 30 days.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from dataclasses import dataclass
@@ -14,7 +15,7 @@ from typing import Literal, Optional
 
 from pymongo.errors import DuplicateKeyError
 
-from app.documents import User, as_utc
+from app.documents import FreePagesRecord, User, as_utc
 from app.google import GoogleClaims
 from app.settings import get_settings
 
@@ -244,6 +245,11 @@ async def _claim(user: User, claims: GoogleClaims, role: str, picture: Optional[
     return await User.get(user.id) if result.matched_count else None
 
 
+def google_id_code(sub: str) -> str:
+    """The one-way code of a Google id that a deleted account's free pages are kept under. The id as it is."""
+    return hashlib.sha256(f"panelsummary-free-pages:v1:{sub}".encode()).hexdigest()
+
+
 async def person_from_google(claims: GoogleClaims, now: datetime) -> SignInResult:
     """Who a verified Google sign-in is: found, claimed, created, or turned away. See SignInResult.
 
@@ -265,10 +271,12 @@ async def person_from_google(claims: GoogleClaims, now: datetime) -> SignInResul
     if get_settings().signup_mode != "open" and role != "owner":
         return _CLOSED
     name = clean_name(claims.name)
+    record = await FreePagesRecord.get(google_id_code(claims.sub))  # an earlier account of this Google id
+    used = record.pages_used if record is not None else 0
     for attempt in range(_HANDLE_TRIES):
         created = User(
             google_sub=claims.sub, email=email, name=name, picture_url=picture,
-            handle=await free_handle(handle_seed(name)), role=role, welcomed=False, created_at=as_utc(now),
+            handle=await free_handle(handle_seed(name)), role=role, welcomed=False, free_pages_used=used, created_at=as_utc(now),
         )  # fmt: skip
         try:
             await created.insert()

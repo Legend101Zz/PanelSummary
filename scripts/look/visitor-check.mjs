@@ -1,19 +1,24 @@
 // Run against the fixture stack, started as README.md in this folder says (sign-up open, test Google values) and seeded once with the
-// two visitor books (the seed's --with-visitor-books; `done` or `complete`). From the repo root:
+// two visitor books and what the people saved (the seed's --with-visitor-books --with-saves; `done` or `complete`). From the repo root:
 //   node scripts/look/visitor-check.mjs [--out <dir>]
 // Env: LOOK_URL (default http://localhost:3100), LOOK_API (default http://localhost:8000), LOOK_OUT (the folder that holds the
 // default screenshot folder; --out names the screenshot folder itself).
 //
 // What a person who did NOT make a book sees. As a guest and as a member (Sample Reader), at 1440x900 and 390x844, light and dark:
-//   the shelf (the "Public manga" stand), a volume picked up on it (the finished one and the STOPPED one), a public book page, the
-//   stopped book's page, the reader (a drawn page, the Sources drawer open, the stopped book's last drawn page, FIN), the address of
+//   the shelf (a guest's "Public manga" stand, a member's "Saved from the feed" with the same two manga on it, and never the public book
+//   that has no page drawn), a volume picked up on it (the finished one and the STOPPED one), a public book page, the stopped book's page, the reader (a drawn page, the Sources drawer open, the stopped book's last drawn page, FIN), the address of
 //   a PRIVATE book that has an edition and a job (its book page, reader and source viewer show the very screen an address that is not
-//   there shows, and nothing of the book), and /upload.
+//   there shows, and nothing of the book), the address of a PUBLIC book with no page drawn yet (the same screen), and /upload.
 //   And, once for each of the two people at the network: the private book's book, edition, page, PDF and job addresses answer 404
-//   (the owner's answers 200, so the 404 is the access rule and not a typo).
+//   (the owner's answers 200, so the 404 is the access rule and not a typo), and so does the public book with no page drawn.
 // As the owner (Sample Owner): the book page with Keep private in both positions (the switch is pressed, the POST is aborted, and
 //   the script answers the next GET in the browser, so the page shows the other position), the private book's own page (switch on),
 //   and the picked-up finished volume (its own Keep private and Read).
+//   Then "Remove this book…", the last control of a book page of the owner, also at 390x700: the dialog and its words, Cancel, and
+//   "Remove it" with the answer given by the script (504, 409, 200 and 404), so no book is removed. While it runs, Close is off and
+//   Escape does nothing. Then the browser is signed out, or signed in as another person, before the press: the dialog stays, says
+//   so and nothing is forgotten. A guest and a member see no such button. A member's private book as the owner sees it (the GET is
+//   changed by the script) says who can see it.
 //
 // The screens of a guest and a member must never hold any of these texts (any letter case): Generate manga, Draw the pages, Resume
 // drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing
@@ -25,14 +30,15 @@
 //
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Only the owner's
 // Keep private presses expect one (POST /books/<id>/visibility); the run fails on any other write, and no guest or member case
-// expects any.
+// expects any. The one other write is POST /books/<id>/remove in the owner's removal cases: the script answers it in the browser
+// (route.fulfill), so it reaches no server either.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem, launchChrome } from "./kit.mjs";
+import { HAPPY, PRIVATE_TITLE, STOPPED_TITLE, audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, readStack, shelfChecks, stackProblem, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -71,6 +77,7 @@ const BANNED = [
   "Drawing stopped with an error.",
   "Check that the backend is running",
   "./start.sh",
+  "Remove this book",
 ];
 
 const browser = await launchChrome();
@@ -97,6 +104,8 @@ const SE = IDS.stoppedEdition;
 // ---------------------------------------------------------------------------- writes: only the owner's Keep private cases expect one
 const attempts = [];
 let active = null;
+/** Requests the script answers itself (route.fulfill): they finish in the browser and reach no server. */
+const scripted = new WeakSet();
 const unexpectedOutside = [];
 const wherePath = (url) => {
   const u = new URL(url);
@@ -120,7 +129,7 @@ async function expectWrites(page, name, expected, fn) {
 async function openContext(w, h, theme, who) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
   ctx.on("requestfinished", (req) => {
-    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+    if (req.method() !== "GET" && req.method() !== "HEAD" && !scripted.has(req)) fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
   await ctx.route("**/*", (route) => {
     const req = route.request();
@@ -218,7 +227,7 @@ async function checkNotHere(page, tag, path, reference, name) {
   const body = await notHere(page, path);
   check(NOT_HERE_WORDS.some((w) => body.includes(w)), `${tag}: a "not here" screen`);
   check(body === reference, `${tag}: the same screen as an address that is not there${body === reference ? "" : ` (is ${JSON.stringify(body.slice(0, 120))})`}`);
-  const leaked = [PRIVATE_TITLE, "Happy Prince", "Fixture Tales"].filter((x) => body.includes(x));
+  const leaked = [PRIVATE_TITLE, "Happy Prince", "Fixture Tales", "Civil Disobedience"].filter((x) => body.includes(x));
   check(leaked.length === 0, `${tag}: says nothing of the book${leaked.length ? ` (found: ${leaked.join(", ")})` : ""}`);
   await noMaking(page, tag);
   // sizes of the screen's own words and controls (its starburst may reach past main, as on every 404; the page itself must not scroll sideways)
@@ -227,6 +236,25 @@ async function checkNotHere(page, tag, path, reference, name) {
   check(look.small.length === 0 && look.under.length === 0, `${tag}: targets and texts big enough${look.small.concat(look.under).length ? ` (${look.small.concat(look.under).join("; ")})` : ""}`);
   await shot(page, name);
 }
+
+/** The title on the cover of a book page: the words that break in two without a hyphen, and those that lie under the ribbon of a stopped manga. */
+const coverWords = (page) =>
+  page.evaluate(() => {
+    const text = document.querySelector('main [class*="_vName_"]')?.firstChild;
+    const ribbon = document.querySelector('main [class*="_ribbon_"]')?.getBoundingClientRect();
+    if (!text) return ["no title on the cover"];
+    const bad = [];
+    for (const m of text.data.matchAll(/\S+/g)) {
+      const word = document.createRange();
+      word.setStart(text, m.index);
+      word.setEnd(text, m.index + m[0].length);
+      const boxes = [...word.getClientRects()];
+      if (boxes.length > 1 && !m[0].includes("\u00AD")) bad.push(`"${m[0]}" breaks`); // a word with soft hyphens may break at one
+      // the box of a word begins 5 px above its letters
+      if (ribbon && boxes.some((r) => r.right > ribbon.left && r.left < ribbon.right && r.top + 5 < ribbon.bottom)) bad.push(`"${m[0]}" lies under the ribbon`);
+    }
+    return bad;
+  });
 
 const SIZES = [
   [1440, 900],
@@ -270,14 +298,20 @@ for (const who of ["guest", "member"]) {
       const t = (what) => `${who} ${w}x${h} ${theme}: ${what}`;
       const { ctx, page, errors } = await openContext(w, h, theme, who);
 
-      // ---- the shelf: one stand, "Public manga", the public books and none of the private one
-      await go(page, "/");
+      // ---- the shelf: a guest's one stand, "Public manga"; a member's one row, "Saved from the feed". None of the private book, nor the public one
+      // that has no page to read yet
+      const guest = who === "guest";
+      const title = guest ? "Public manga" : "Saved from the feed";
+      await go(page, "/shelf", vol(HAPPY));
       const shelf = await pageText(page);
-      check(shelf.includes("Public manga"), t('the shelf has the "Public manga" stand'));
-      for (const id of [HAPPY, CIVIL, S]) check((await page.locator(vol(id)).count()) === 1, t(`the public book ${id.slice(0, 6)} is a volume on the stand`));
+      check(shelf.includes(title), t(`the shelf has the "${title}" stand`));
+      check((await page.locator("[data-stand] section").count()) === 1, t("one shelf on it"));
+      for (const id of [HAPPY, S]) check((await page.locator(vol(id)).count()) === 1, t(`the public book ${id.slice(0, 6)} is a volume on the stand`));
+      check((await page.locator(vol(CIVIL)).count()) === 0 && !shelf.includes("Civil Disobedience"), t("the public book with no page drawn yet is not on the shelf"));
       check((await page.locator(vol(P)).count()) === 0 && !shelf.includes(PRIVATE_TITLE), t(`the private book is not on the shelf (${PRIVATE_TITLE})`));
+      check(((await page.locator("main h1").innerText()) === "My shelf") === !guest, t(`its heading is ${guest ? "Public manga" : "My shelf"}`));
       // "Public manga" shows once on a phone (the h1 says it; the stand's plate stays out) and its h1 is one line on a desktop
-      if (w === 390) {
+      if (guest && w === 390) {
         const shown = await page.evaluate(() =>
           [...document.querySelectorAll("body *")].filter(
             (e) => e.getClientRects().length && getComputedStyle(e).visibility !== "hidden" && [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() === "Public manga",
@@ -286,7 +320,7 @@ for (const who of ["guest", "member"]) {
         check(shown === 1, t(`"Public manga" is visible once (is ${shown})`));
         check(!/\bMy shelf\b/.test(await pageText(page)), t('no "My shelf" anywhere on the shelf'));
       }
-      if (w === 1440) {
+      if (guest && w === 1440) {
         const h1 = await page.evaluate(() => {
           const el = document.querySelector("main h1");
           const cs = el ? getComputedStyle(el) : null;
@@ -312,6 +346,12 @@ for (const who of ["guest", "member"]) {
       await go(page, `/books/${S}`);
       check((await page.locator('main[data-page="visitor"]').count()) === 1, t("the stopped book's page is the reader's view"));
       await visitorScreen(page, t("the stopped book's page"), "main", `book-stopped-${sz}`, { fullPage: true });
+      for (const width of w === 390 ? [390, 360] : [w]) {
+        await page.setViewportSize({ width, height: h });
+        const bad = await coverWords(page);
+        check(bad.length === 0, t(`the title on the stopped book's cover has whole words, clear of the ribbon, at ${width} px${bad.length ? ` (${bad.join("; ")})` : ""}`));
+      }
+      await page.setViewportSize({ width: w, height: h });
 
       // ---- the reader: a drawn page, the Sources drawer, the stopped book, FIN
       await go(page, `/books/${HAPPY}/read?edition=${EDITION}&page=2`, "button");
@@ -347,6 +387,8 @@ for (const who of ["guest", "member"]) {
         const reference = await notHere(page, path(NOTHING_ID, NOTHING_ID));
         await checkNotHere(page, t(what), path(P, PE), reference, `private-404-${kind}-${sz}`);
       }
+      // ---- and the address of the public book that has no page drawn yet
+      await checkNotHere(page, t("the undrawn book's address"), `/books/${CIVIL}`, await notHere(page, `/books/${NOTHING_ID}`), `undrawn-404-${sz}`);
 
       // ---- /upload: no file input, no way to make
       await go(page, "/upload", "h1, main");
@@ -366,15 +408,15 @@ for (const who of ["guest", "member"]) {
     await signInAs(guestOrMember, who);
     const owner = await browser.newContext();
     await signInAs(owner, "owner");
-    for (const path of [`/books/${P}`, `/editions/${PE}`, `/editions/${PE}/pages/1`, `/jobs/${IDS.privJob}`, `/books/${P}/pdf/info`]) {
+    for (const path of [`/books/${P}`, `/editions/${PE}`, `/editions/${PE}/pages/1`, `/jobs/${IDS.privJob}`, `/books/${P}/pdf/info`, `/books/${CIVIL}`]) {
       const mine = await guestOrMember.request.get(`${API}${path}`);
       const theirs = await owner.request.get(`${API}${path}`);
-      check(mine.status() === 404, `${who} GET ${path.replace(P, "<private book>").replace(PE, "<its edition>").replace(IDS.privJob, "<its job>")}: 404 (is ${mine.status()})`);
+      check(mine.status() === 404, `${who} GET ${path.replace(P, "<private book>").replace(CIVIL, "<public book, nothing drawn>").replace(PE, "<its edition>").replace(IDS.privJob, "<its job>")}: 404 (is ${mine.status()})`);
       check(theirs.status() === 200, `owner GET the same address: 200 (is ${theirs.status()})`);
     }
     // the shelf list holds none of the private book's rows
     const list = await (await guestOrMember.request.get(`${API}/books`)).json();
-    check(Array.isArray(list) && !list.some((b) => b.id === P), `${who} GET /books: the private book is not in the list`);
+    check(Array.isArray(list) && !list.some((b) => b.id === P || b.id === CIVIL), `${who} GET /books: neither the private book nor the undrawn one is in the list`);
     await guestOrMember.close();
     await owner.close();
   }
@@ -393,7 +435,7 @@ for (const [w, h] of SIZES) {
     // ---- position 1: off (the book is public). Pressing the switch sends the POST, which is aborted: the switch goes back and says so
     await go(page, `/books/${HAPPY}`);
     check((await keep.count()) === 1 && (await keep.getAttribute("data-keep-private")) === "public" && !(await sw.isChecked()), t("Keep private is there, off, and the book says it is public"));
-    check((await keep.innerText()).includes("Public, anyone with the link can read it"), t("the line under the switch says the book is public"));
+    check((await keep.innerText()).includes("Public, anyone can read it. Public manga show in the feed with your handle."), t("the line under the switch says the book is public"));
     await checkLook(page, "main", t("the book page, Keep private off"));
     await shot(page, `owner-keep-private-off-${sz}`);
     await expectWrites(page, t("pressing Keep private (off to on)"), [visibilityPost], async () => {
@@ -403,11 +445,11 @@ for (const [w, h] of SIZES) {
     await shot(page, `owner-keep-private-refused-${sz}`);
 
     // ---- position 2: on. The script answers the next GET of this book as private, as the server would after the change
-    await ctx.route(`${API}/books/${HAPPY}`, async (route) => {
+    await ctx.route(`${API}/books/${HAPPY}`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private" } });
-    });
+    }));
     await go(page, `/books/${HAPPY}`);
     check((await keep.getAttribute("data-keep-private")) === "private" && (await sw.isChecked()), t("Keep private on: the switch is on and the book says it is private"));
     check((await keep.innerText()).includes("Private, only you see it"), t("the line under the switch says only you see it"));
@@ -419,6 +461,19 @@ for (const [w, h] of SIZES) {
     check((await page.locator("[data-keep-private] [role=alert]").count()) === 1 && (await keep.getAttribute("data-keep-private")) === "private", t("the refused change puts the switch back (still on) and says so"));
     await ctx.unroute(`${API}/books/${HAPPY}`);
 
+    // ---- a member's private book as the site owner sees it (the script changes the GET): the line says that its maker sees it too
+    await ctx.route(`${API}/books/${HAPPY}`, untilClosed(async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const res = await route.fetch();
+      return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private", mine: false, can_make: false, can_remove: false, owner_handle: "sample" } });
+    }));
+    await go(page, `/books/${HAPPY}`);
+    check((await keep.innerText()).trim() === "Private, only the person who made it and you can see it. Only they can make it public again.", t("on a member's private book the line says who sees it and who can make it public"));
+    check((await sw.count()) === 0, t("on a member's private book there is no switch: the server lets only its maker make it public"));
+    await checkLook(page, "main", t("a member's private book"));
+    await shot(page, `owner-members-book-private-${sz}`);
+    await ctx.unroute(`${API}/books/${HAPPY}`);
+
     // ---- the private fixture book as the owner sees it: its page opens, the switch is on (as the server says), no 404
     await go(page, `/books/${P}`);
     check((await page.locator("h1").first().innerText()).includes(PRIVATE_TITLE) && (await keep.getAttribute("data-keep-private")) === "private" && (await sw.isChecked()), t("the private book opens for its owner with Keep private on"));
@@ -426,7 +481,7 @@ for (const [w, h] of SIZES) {
     await shot(page, `owner-private-book-${sz}`);
 
     // ---- the shelf and the picked-up finished volume
-    await go(page, "/");
+    await go(page, "/shelf");
     check((await page.locator(vol(P)).count()) === 1 && (await page.locator(vol(HAPPY)).count()) === 1, t("the shelf has the owner's private book and the public ones"));
     {
       const problems = await shelfChecks(page, t("the shelf"));
@@ -445,6 +500,145 @@ for (const [w, h] of SIZES) {
     checkAll(await pageLiveChecks(page, t("after Esc")));
 
     check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
+    await ctx.close();
+  }
+}
+
+// ===================================================================== the owner: "Remove this book…" and its dialog
+const REMOVE_WORDS = [
+  "It leaves your shelf and the site. You can't undo this.",
+  "If you pressed Generate for this book, MiniMax, the AI service that reads it, may have read it and made reading notes. If there are reading notes, we keep them with the PDF, its text, the plans and the drawn pages, without your account on them. Nobody can open them on the site, not even you.",
+];
+const UNCLEAR = "We could not tell whether the book was removed. Load this page again to see.";
+const SAMPLE_STAYS = "The sample book can't be removed.";
+const NOT_YOU = "You are signed out, or signed in with another account. Sign in again and look at your shelf.";
+const PLACE = `ps:last-page:${EDITION}`;
+
+/** The control is scrolled to, and nothing (the phone's bars) lies over its middle. */
+const reachable = async (locator) => {
+  await locator.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  return locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return r.top >= 0 && r.bottom <= window.innerHeight && !!hit && el.contains(hit);
+  });
+};
+
+for (const [w, h] of [...SIZES, [390, 700]]) {
+  for (const theme of THEMES) {
+    const sz = `${w}x${h}-${theme}`;
+    const t = (what) => `owner ${w}x${h} ${theme}: ${what}`;
+    const { ctx, page, errors } = await openContext(w, h, theme, "owner");
+    const opener = page.getByRole("button", { name: "Remove this book…" });
+    const dialog = page.getByRole("dialog", { name: "Remove this book?" });
+    const posts = [];
+    let answer = null;
+    await page.route(`${API}/books/*/remove`, async (route) => {
+      const req = route.request();
+      if (req.method() !== "POST") return route.fallback();
+      scripted.add(req);
+      posts.push(wherePath(req.url()));
+      const { status, body, wait = 0 } = answer;
+      await new Promise((r) => setTimeout(r, wait));
+      return route.fulfill({ status, contentType: "application/json", headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" }, body: JSON.stringify(body) });
+    });
+    const open = async () => {
+      await opener.scrollIntoViewIfNeeded();
+      await opener.click();
+      await dialog.waitFor();
+      await page.waitForTimeout(400);
+    };
+    const confirm = () => dialog.getByRole("button", { name: /^Remove it/ });
+
+    // a finished book and one not drawn yet (on a phone that one has Generate in the bottom bar)
+    for (const [what, id] of [["finished", HAPPY], ["not drawn yet", CIVIL]]) {
+      await go(page, `/books/${id}`);
+      await opener.waitFor();
+      check((await opener.count()) === 1, t(`${what}: one "Remove this book…" button`));
+      const isLast = await page.evaluate(() => {
+        const list = [...document.querySelectorAll("main a[href], main button, main input")].filter((e) => e.getClientRects().length && !e.closest('[data-bar="true"]'));
+        return list.at(-1)?.textContent === "Remove this book…";
+      });
+      check(isLast, t(`${what}: it is the last control of the page`));
+      check(await reachable(opener), t(`${what}: it can be reached, with nothing over it`));
+    }
+
+    await go(page, `/books/${HAPPY}`);
+    await checkLook(page, "main", t("the book page with the remove button"));
+    await open();
+    const said = await dialog.evaluate((d) => (d.getAttribute("aria-describedby") ? document.getElementById(d.getAttribute("aria-describedby"))?.innerText ?? "" : ""));
+    check(REMOVE_WORDS.every((s) => said.includes(s)) && said.replace(/\s+/g, " ").trim() === REMOVE_WORDS.join(" "), t(`the dialog is described by its two paragraphs, letter for letter (${JSON.stringify(said)})`));
+    check((await dialog.locator("input").count()) === 0, t("nothing has to be typed"));
+    await checkLook(page, "[role=dialog]", t("the remove dialog"));
+    checkAll(await focusInChecks(page, t("the remove dialog")));
+    for (const name of ["Cancel", "Remove it"]) check(await reachable(dialog.getByRole("button", { name, exact: true })), t(`"${name}" can be reached in the dialog`));
+    await shot(page, `remove-dialog-${sz}`);
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.waitForTimeout(400);
+    check((await page.getByRole("dialog").count()) === 0 && posts.length === 0, t("Cancel closes the dialog and sends nothing"));
+    check(await opener.evaluate((el) => document.activeElement === el), t("after Cancel the focus is back on the button"));
+    checkAll(await pageLiveChecks(page, t("after Cancel")));
+
+    // the answer does not come back as done: the dialog says so and stays
+    await open();
+    for (const [status, body, line] of [
+      [504, { detail: "Gateway Timeout" }, UNCLEAR],
+      [409, { detail: SAMPLE_STAYS }, SAMPLE_STAYS],
+    ]) {
+      answer = { status, body, wait: 600 };
+      await confirm().click();
+      await page.waitForTimeout(150);
+      check((await confirm().innerText()) === "Removing", t(`${status}: while it runs the button says Removing`));
+      check(await dialog.getByRole("button", { name: "Close", exact: true }).isDisabled(), t(`${status}: while it runs Close is off`));
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(100);
+      check((await page.getByRole("dialog").count()) === 1, t(`${status}: while it runs Escape does nothing`));
+      await dialog.getByRole("alert").waitFor();
+      check((await dialog.getByRole("alert").innerText()) === line, t(`${status}: "${line}" (is ${JSON.stringify(await dialog.getByRole("alert").innerText())})`));
+      check(await reachable(confirm()), t(`${status}: "Remove it" can still be reached with the line shown`));
+      await shot(page, `remove-dialog-${status}-${sz}`);
+    }
+
+    // done, and gone already: the shelf is loaded and this browser forgets the reading place
+    for (const [status, body] of [
+      [200, { ok: true }],
+      [404, { detail: "Book not found" }],
+    ]) {
+      await go(page, `/books/${HAPPY}`);
+      await page.evaluate((key) => localStorage.setItem(key, "3"), PLACE);
+      await open();
+      answer = { status, body };
+      const loaded = page.waitForURL(`${WEB}/shelf`, { timeout: 20000 });
+      await confirm().click();
+      await loaded;
+      await page.locator(vol(CIVIL)).waitFor({ timeout: 20000 });
+      check((await page.getByRole("dialog").count()) === 0, t(`${status}: the shelf is loaded, with no dialog`));
+      check((await page.evaluate((key) => localStorage.getItem(key), PLACE)) === null, t(`${status}: the reading place of the book is forgotten`));
+    }
+    // the session ends, or another account signs in, in another tab (the cookies are shared): the 404 a stranger gets removes nothing
+    for (const who of ["guest", "member"]) {
+      await signInAs(ctx, "owner");
+      await go(page, `/books/${HAPPY}`);
+      await page.evaluate((key) => localStorage.setItem(key, "3"), PLACE);
+      await open();
+      const other = await ctx.newPage();
+      await signInAs(ctx, who);
+      await other.close();
+      answer = { status: 404, body: { detail: "Book not found" } };
+      await confirm().click();
+      await dialog.getByRole("alert").waitFor();
+      await page.waitForTimeout(1500); // who is signed in has been asked again, and the page has followed
+      check((await dialog.count()) === 1 && (await dialog.getByRole("alert").innerText()) === NOT_YOU, t(`404 as ${who}: the dialog stays and says "${NOT_YOU}"`));
+      check(page.url() === `${WEB}/books/${HAPPY}`, t(`404 as ${who}: the page stays`));
+      check((await page.evaluate((key) => localStorage.getItem(key), PLACE)) === "3", t(`404 as ${who}: the reading place is kept`));
+      await checkLook(page, "[role=dialog]", t(`the remove dialog, ${who}`));
+      await shot(page, `remove-dialog-not-you-${who}-${sz}`);
+    }
+    const route = `/books/${HAPPY}/remove`;
+    check(posts.length === 6 && posts.every((p) => p === route), t(`six presses, six POSTs to the book's remove route (${posts.length})`));
+    // the 504, 409 and 404 above are failed requests made on purpose
+    const real = errors.filter((e) => !/status of (404|409|504)/.test(e));
+    check(real.length === 0, t(`no console errors${errorBlock(real)}`));
     await ctx.close();
   }
 }

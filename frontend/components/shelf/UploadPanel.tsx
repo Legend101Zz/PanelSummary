@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
-import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, DropZoneError, DropZoneRoom, FileIcon, Meter, Notice, PageFrame, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
+import { ArrowRightIcon, Burst, Button, CloseIcon, DropZone, DropZoneError, DropZoneRoom, FileIcon, Meter, Notice, PageFrame, PersonIcon, RetryIcon, Sfx, StepList, cx, formatPercent } from "@/components/ui";
 import { CoverSvg, useFirstPage } from "@/components/CoverArt";
 import { listBooks, type LibraryBook } from "@/lib/api";
 import { useNow } from "@/lib/hooks";
-import { ALREADY_ON_SHELF, READING_NOTE, READING_STEP_NEXT, READING_STEP_NOW, READING_STEP_WAITING, UPLOAD_SLOW_TEXT, fileSizeText, limitsSentence, plural, uploadProblem, uploadSentText, type LimitValues } from "@/lib/words";
+import { useSignIn } from "@/components/account/SignInProvider";
+import { ALREADY_ON_SHELF, READING_NOTE, READING_STEP_NEXT, READING_STEP_NOW, READING_STEP_WAITING, SIGN_IN, UPLOAD_MAY_BE_THERE, UPLOAD_SLOW_TEXT, fileSizeText, limitsSentence, plural, uploadProblem, uploadSentText, type LimitValues } from "@/lib/words";
 import { authorLine } from "./spine";
 import type { UploadFlow } from "./useUploadFlow";
 import styles from "./add.module.css";
@@ -83,13 +84,35 @@ function ignoreHeldKey(e: KeyboardEvent<HTMLDivElement>) {
   if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault();
 }
 
+/** What the offline band adds when the answer to an upload was lost: the PDF may be there. */
+export const lostUpload = (phase: UploadFlow["phase"]): string | undefined => (phase.kind === "error" && phase.offline && phase.about === "unsure" ? UPLOAD_MAY_BE_THERE : undefined);
+
+/** The main action that stands before the chooser in the zone's error: another try, or the way back in. Without one the chooser is the main action. */
+function ErrorAction({ flow }: { flow: UploadFlow }) {
+  const signIn = useSignIn();
+  if (flow.phase.kind !== "error") return null;
+  if (flow.phase.about === "signed-out" || flow.phase.about === "stranger") {
+    return (
+      <Button variant="primary" size="lg" iconStart={<PersonIcon size={22} />} onClick={(e) => signIn.open(e.currentTarget)} data-main-action="">
+        {SIGN_IN.railButton}
+      </Button>
+    );
+  }
+  return (
+    <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={flow.again} data-main-action="">
+      Try again
+    </Button>
+  );
+}
+
 /** The zone while nothing runs (idle, and an error). While a file goes up or is read, it is the busy zone; a book that is already there has its own. */
-export function UploadPanel({ flow, limits, limitsLine = true, className, title }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; title?: string; className?: string }) {
+export function UploadPanel({ flow, limits, limitsLine = true, className, sentence }: { flow: UploadFlow; limits?: LimitValues; /** The limits in one sentence under the zone. Add a book has its own "What works" panel and turns it off. */ limitsLine?: boolean; /** In place of the zone's title (DropZone). */ sentence?: string; className?: string }) {
   const { phase } = flow;
   const box = useRef<HTMLDivElement>(null);
-  useKeepFocus(box, phase.kind + (phase.kind === "error" ? phase.message : ""));
+  useKeepFocus(box, phase.kind + (phase.kind === "error" ? `${phase.about ?? ""}${phase.message}` : ""));
   const idleOrError = phase.kind === "idle" || phase.kind === "error";
-  const problem = phase.kind === "error" && !phase.offline ? uploadProblem({ fileName: phase.file?.name, message: phase.message, next: phase.next, failed: phase.failed }) : null;
+  const problem = phase.kind === "error" && !phase.offline ? uploadProblem({ fileName: phase.file?.name, message: phase.message, next: phase.next, failed: phase.failed, about: phase.about }) : null;
+  const action = problem && phase.kind === "error" && (phase.retry || phase.about === "signed-out" || phase.about === "stranger");
   return (
     <div className={styles.zoneWrap} ref={box} onKeyDownCapture={ignoreHeldKey}>
       {/* one polite live region for the busy zones, mounted before its words change */}
@@ -100,18 +123,13 @@ export function UploadPanel({ flow, limits, limitsLine = true, className, title 
         <>
           <DropZone
             className={className}
-            title={title}
-            buttonLabel={problem ? "Choose another PDF" : undefined}
+            sentence={sentence}
+            // a refusal that is not about this PDF asks for no other one: the chooser keeps its own words
+            buttonLabel={problem && !(phase.kind === "error" && phase.notThisPdf) ? "Choose another PDF" : undefined}
             onFile={(file) => flow.start(file)}
             // the offline sentence is shown once, by the OfflineGate banner of the screen
             error={problem ? <DropZoneError title={problem.title} what={problem.what} todo={problem.todo} /> : undefined}
-            errorActions={
-              problem && phase.kind === "error" && phase.retry ? (
-                <Button variant="primary" size="lg" iconStart={<RetryIcon size={22} />} onClick={flow.again} data-main-action="">
-                  Try again
-                </Button>
-              ) : undefined
-            }
+            errorActions={action ? <ErrorAction flow={flow} /> : undefined}
           />
           {limitsLine ? <p className={styles.limitsLine}>{limitsSentence(limits)}</p> : null}
         </>

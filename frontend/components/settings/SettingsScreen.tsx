@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { FocusEvent, ReactNode } from "react";
-import { Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RetryIcon, Switch, cx } from "@/components/ui";
-import { useMe } from "@/lib/me";
+import { Badge, Button, ChapterLabel, CheckIcon, ExternalIcon, ProblemIcon, RadioList, RetryIcon, Switch, cx } from "@/components/ui";
+import { isSiteOwner, mayUseOwnKey, useMe } from "@/lib/me";
 import { OfflineGate } from "@/components/shelf/OfflineGate";
 import { useServerStatus } from "@/components/shelf/useServerStatus";
 import { FEATURES } from "@/lib/features";
+import { fetchAhead } from "@/lib/fetchAhead";
 import type { Features } from "@/lib/features";
 import { READER_MODE_PREF, readReviewPlan, resolveReaderMode, writeReviewPlan } from "@/lib/prefs";
 import type { ReaderMode } from "@/lib/prefs";
@@ -20,6 +21,7 @@ import {
   NOT_AVAILABLE,
   PRIVACY_LINK,
   REPLAY_WORKER_LINE,
+  REPORTS,
   REVIEW_PLAN_NOTE,
   SETTINGS_BROWSER_ONLY,
   SETTINGS_COST,
@@ -42,11 +44,16 @@ import {
   thinkingSent,
 } from "@/lib/words";
 import { AccountPanel } from "./AccountPanel";
+import { useKeyLeft } from "./KeyLeft";
+import { ModelPanel } from "./ModelPanel";
 import { PrivacyPanel } from "./PrivacyPanel";
+import { LetGo } from "./RemoveKey";
+import { ReportsPanel } from "./ReportsPanel";
 import { SettingsSkeleton } from "./SettingsSkeleton";
 import { Saved } from "./Saved";
 import { shownChapters, showsServerFacts } from "./chapters";
 import type { SettingsChapterId } from "./chapters";
+import { useReports } from "./useReports";
 import styles from "./settings.module.css";
 
 /** Light, Dark, then the system setting: the order of the frames. */
@@ -61,25 +68,8 @@ const READING_OPTIONS: { value: ReaderMode; label: string }[] = [
   { value: "panel", label: SETTINGS_READING_PANELS },
 ];
 
-/** The chapters that have something in them today. Privacy and Account show only when accounts are on (and Privacy only for a signed-in person). */
-const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "account", "about"];
-
-/** One choice out of a few: real radio inputs in a fieldset, so the arrow keys move between them. */
-function RadioList<V extends string>({ legend, name, options, value, onChange }: { legend: string; name: string; options: { value: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
-  return (
-    <fieldset className={styles.fieldset}>
-      <legend className={styles.legend}>{legend}</legend>
-      <div className={styles.radios}>
-        {options.map((o) => (
-          <label key={o.value} className={cx(styles.radio, value === o.value && styles.on)}>
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} />
-            {o.label}
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
+/** The chapters that have something in them today. Who is shown which is for chapters.ts to say. */
+const BUILT: readonly SettingsChapterId[] = ["reading", "look", "privacy", "drawing", "model", "account", "about", "reports"];
 
 function Sub({ title, children }: { title: string; children: ReactNode }) {
   const id = `sub-${title.replace(/\W+/g, "-").toLowerCase()}`;
@@ -139,9 +129,17 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
 
   // the Drawing chapter is the maker's: nobody is offered it while we do not know who this is
   const canMake = me.status === "ready" && me.canMake;
-  const chapters = shownChapters(features, BUILT, { user, canMake });
-  // the server's own facts are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
+  const ownKey = mayUseOwnKey(me);
+  const keyLeft = useKeyLeft(user && !ownKey ? user.id : null);
+  // the key panel held a key of somebody who is not signed in here any more: said until the page is left, whoever is here now
+  const [letGo, setLetGo] = useState<{ typed: boolean } | null>(null);
+  const onLetGo = useCallback((typed: boolean) => setLetGo({ typed }), []);
+  const chapters = shownChapters(features, BUILT, { user, canMake, ownKey, keyLeft: keyLeft !== null, keyLetGo: letGo !== null });
+  // the server's own facts, costs included, are the owner role's; for anyone else the Drawing chapter is the plan-review choice alone
   const serverFacts = showsServerFacts({ user, canMake });
+
+  const reported = useReports(features.accounts && isSiteOwner({ user }), () => void me.refresh());
+  const openReports = reported.reports?.filter((r) => r.open).length ?? 0;
 
   const panels: Record<string, ReactNode> = {
     reading: (
@@ -179,6 +177,12 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
     ),
     privacy: user ? <PrivacyPanel key={user.id} user={user} refresh={me.refresh} /> : null,
     account: <AccountPanel me={me} />,
+    model: (
+      <LetGo.Provider value={onLetGo}>
+        <ModelPanel keyLeft={keyLeft} letGo={letGo} />
+      </LetGo.Provider>
+    ),
+    reports: user ? <ReportsPanel {...reported} handle={user.handle} /> : null,
     drawing: (
       <>
         <Switch
@@ -267,18 +271,18 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
             {GITHUB_URL.replace(/^https:\/\//, "")}
             <ExternalIcon size={18} />
           </a>
-          <Link className={styles.ext} href="/privacy">
+          <Link className={styles.ext} href="/privacy" prefetch={fetchAhead("/privacy")}>
             {PRIVACY_LINK}
           </Link>
         </div>
-        <Sub title={aboutHeading(canMake)}>
+        <Sub title={aboutHeading(serverFacts)}>
           <p className={styles.note}>{SETTINGS_LEAVES}</p>
         </Sub>
         <Sub title="Limits">{status ? <p>{limitsSettingsLine({ ...status.limits })}</p> : <p>A book can be up to 60 MB, 75 PDF pages and 17,500 words.</p>}</Sub>
         <Sub title="Where the data is">
           <p>{SETTINGS_DATA}</p>
         </Sub>
-        {canMake ? (
+        {serverFacts ? (
           <Sub title="Cost">
             <p>{SETTINGS_COST}</p>
           </Sub>
@@ -292,13 +296,26 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
 
   // With accounts on, the chapters depend on who this is: wait for the answer, then draw the right ones at once (no chapter arrives late and
   // pushes the rest down). Offline is an answer: the guest's chapters, with the band. With accounts off nobody is asked.
-  if (features.accounts && me.status === "loading") return <SettingsSkeleton />;
+  const waiting = features.accounts && me.status === "loading";
+  // An address with a chapter in it (/settings#model) opens there: the browser looked for the chapter before it was drawn. Not for a person who
+  // has scrolled already, or whose place the browser kept.
+  useEffect(() => {
+    if (waiting || window.scrollY > 0) return;
+    const id = window.location.hash.slice(1);
+    if ((BUILT as readonly string[]).includes(id)) document.getElementById(id)?.scrollIntoView();
+  }, [waiting, keyLeft]);
+  if (waiting) return <SettingsSkeleton />;
 
   return (
     <main id="main" className={styles.main}>
       {status === null ? (
         <div className={styles.offline}>
-          <OfflineGate onRetry={refresh} />
+          <OfflineGate
+            onRetry={() => {
+              void refresh();
+              if (me.status === "offline") void me.refresh();
+            }}
+          />
         </div>
       ) : null}
       <div className={styles.top}>
@@ -313,6 +330,13 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
                 <a href={`#${c.id}`} className={styles.tocLink}>
                   <span className={styles.tocNum}>{c.number}</span>
                   {c.title}
+                  {/* its place is there before the number is known */}
+                  {c.id === "reports" ? (
+                    <span className={cx(styles.tocCount, !openReports && styles.tocCountOff)} data-open-reports={openReports}>
+                      <span aria-hidden="true">{openReports}</span>
+                      <span className="sr-only">{REPORTS.open(openReports)}</span>
+                    </span>
+                  ) : null}
                 </a>
               </li>
             ))}
@@ -328,6 +352,7 @@ export function SettingsScreen({ features = FEATURES }: { features?: Features })
               <ChapterLabel number={c.number} id={`${c.id}-title`} size={22}>
                 {c.title}
               </ChapterLabel>
+              {c.id === "reports" && openReports ? <Badge>{REPORTS.open(openReports)}</Badge> : null}
             </div>
             <div className={styles.body}>{panels[c.id]}</div>
           </section>

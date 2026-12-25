@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 import type { SamplePreview } from "@/lib/api";
-import { factsFromPreview, sampleHref, sampleMode, sampleModeFor, sampleRoomHeld } from "./useSample";
+import { MeContext, type MeState } from "@/lib/me";
+import { factsFromPreview, sampleHref, sampleMode, sampleModeFor, sampleRoomHeld, useSample } from "./useSample";
 import { ANDERSEN_FACTS } from "./sampleFacts";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
 
 const IDS = { book_id: "b1", edition_id: "e1" };
 
@@ -13,6 +18,27 @@ describe("sampleMode: who may install the sample", () => {
   it("everyone else never posts: a link to the installed public copy, or nothing", () => {
     expect(sampleMode(false, IDS)).toBe("link");
     expect(sampleMode(false, null)).toBe("none");
+  });
+});
+
+// the server does not yet say this about a member; the screens must already hold when it does
+describe("useSample: a member who may make is not the site owner", () => {
+  const user = (role: "owner" | "member") => ({ id: "u", name: "Sample Writer", handle: "writer", email: "writer@example.test", role, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null });
+  const modeFor = (role: "owner" | "member") => {
+    const value: MeState = { status: "ready", user: user(role), signup: "open", google: true, canMake: true, making: "open", canDelete: false, refresh: async () => {} };
+    let mode = "";
+    const Probe = () => {
+      mode = useSample().mode;
+      return null;
+    };
+    renderToStaticMarkup(createElement(MeContext.Provider, { value }, createElement(Probe)));
+    return mode;
+  };
+  it("the site owner installs; the member does not", () => {
+    expect(modeFor("owner")).toBe("post");
+    // the server render has no ids yet: what matters is that it is not "post"
+    expect(modeFor("member")).toBe("none");
+    expect(sampleMode(false, IDS)).toBe("link");
   });
 });
 

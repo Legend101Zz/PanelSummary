@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { MeUser } from "@/lib/api";
 import { THEME_SCRIPT } from "./theme";
-import { VIEW_KEY, VIEW_SCRIPT, forgetView, parseView, rememberView, viewOf } from "./view";
+import { VIEW_KEY, VIEW_SCRIPT, forgetView, parseView, rememberLast, rememberView, viewOf } from "./view";
 
 const OWNER = { id: "u1", name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" } as unknown as MeUser;
 const MEMBER = { id: "u2", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" } as unknown as MeUser;
@@ -136,6 +136,37 @@ describe("the remembered view", () => {
     expect(() => forgetView(null, null)).not.toThrow();
   });
 
+  it("what the shelf and a book page were the last time is remembered beside it, and the ordinary page is forgotten again", () => {
+    const s = memoryStorage({ "ps-view": "maker" });
+    const root = fakeRoot();
+    rememberLast("shelf", "first", s, root);
+    rememberLast("book", "other", s, root);
+    expect(s.data).toEqual({ "ps-view": "maker", "ps-view-shelf": "first", "ps-view-book": "other" });
+    expect(root.attrs).toEqual({ "data-view-shelf": "first", "data-view-book": "other" });
+    rememberLast("shelf", "saved", s, root);
+    rememberLast("book", null, s, root);
+    expect(s.data).toEqual({ "ps-view": "maker", "ps-view-shelf": "saved" });
+    expect(root.attrs).toEqual({ "data-view-shelf": "saved", "data-view-book": "" });
+    // the next person on this browser starts with none of it
+    forgetView(s, root);
+    expect(s.data).toEqual({});
+    expect(root.attrs).toEqual({ "data-view": "guest", "data-view-shelf": "", "data-view-book": "" });
+    expect(() => rememberLast("shelf", "first", throwingStorage, root)).not.toThrow();
+    expect(root.attrs["data-view-shelf"]).toBe("first");
+    expect(() => rememberLast("book", "other", null, null)).not.toThrow();
+  });
+
+  it("the head script sets only what it knows of them", () => {
+    const run = (data: Record<string, string>) => {
+      const root = fakeRoot();
+      new Function("localStorage", "document", VIEW_SCRIPT)(memoryStorage(data), { documentElement: root });
+      return root.attrs;
+    };
+    expect(run({ "ps-view": "maker", "ps-view-shelf": "first", "ps-view-book": "other" })).toEqual({ "data-view": "maker", "data-view-shelf": "first", "data-view-book": "other" });
+    expect(run({ "ps-view": "member", "ps-view-shelf": "saved" })).toEqual({ "data-view": "member", "data-view-shelf": "saved" });
+    expect(run({ "ps-view": "maker", "ps-view-shelf": "all", "ps-view-book": "mine" })).toEqual({ "data-view": "maker" });
+  });
+
   it("the head script leaves no global holding the stored string", () => {
     const g = globalThis as Record<string, unknown>;
     const attrs: Record<string, string> = {};
@@ -168,25 +199,32 @@ describe("the remembered view", () => {
 // ---------------------------------------------------------------------------------------------
 
 const frontendRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
-const NAMES = ["VIEW_KEY", "VIEW_SCRIPT", "RememberedView", "parseView", "viewOf", "rememberView", "forgetView"];
+const NAMES = ["VIEW_KEY", "VIEW_SCRIPT", "RememberedView", "parseView", "viewOf", "rememberView", "rememberLast", "forgetView"];
 /** The one name each file outside view.ts may use. */
-const ALLOWED: Record<string, string> = { "lib/me.tsx": "rememberView", "lib/api.ts": "forgetView", "app/layout.tsx": "VIEW_SCRIPT" };
+const ALLOWED: Record<string, string> = {
+  "lib/me.tsx": "rememberView", "lib/api.ts": "forgetView", "app/layout.tsx": "VIEW_SCRIPT",
+  "components/shelf/ShelfScreen.tsx": "rememberLast", "app/(app)/books/[id]/page.tsx": "rememberLast",
+};
 const STRING_FORMS: [string, RegExp][] = [
   ["the key or the attribute named in text", /ps-view|data-view/i],
-  ["a dataset read of view (dot or optional chaining)", /\bdataset\s*\??\.\s*view\b/],
-  ["a dataset read of view (bracket)", /\bdataset\s*\??\.?\s*\[\s*['"`]view['"`]\s*\]/],
-  ["a dataset read of view (destructuring)", /\{[^}]*\bview\b[^}]*\}\s*=\s*[^;]*\bdataset\b/],
+  ["a dataset read of view (dot or optional chaining)", /\bdataset\s*\??\.\s*view(?:Shelf|Book)?\b/],
+  ["a dataset read of view (bracket)", /\bdataset\s*\??\.?\s*\[\s*['"`]view(?:Shelf|Book)?['"`]\s*\]/],
+  ["a dataset read of view (destructuring)", /\{[^}]*\bview(?:Shelf|Book)?\b[^}]*\}\s*=\s*[^;]*\bdataset\b/],
   ["an import of lib/view", /lib\/view["'`]|from\s+["'`]\.\/view["'`]/],
 ];
 
 /**
  * A stylesheet may use the remembered view in one way: to size empty space.
- *  - Selector: `:global(html[data-view="maker"|"member"|"guest"]) .local` and nothing else (one local class, no pseudo, no descendant).
+ *  - Selector: `:global(html[data-view="maker"|"member"|"guest"]) .local`, or the same with `data-view-shelf="first"|"saved"` or
+ *    `data-view-book="other"`, and nothing else (one local class, no pseudo, no descendant).
  *  - Declarations: min-height, height, display, grid-template-* and grid-auto-* only. No content, visibility, opacity, colour or custom property.
+ *  - The one exception, LAMP_PLACE: where the lamp of the loading shelf hangs, clear of the plate that is coming. The lamp is there for everybody
+ *    in every state; only its place along the wall follows the last visit.
  * Comments are not read. Rules inside @media or @supports count the same. `rel` is the file's path under frontend/.
  */
-const VIEW_SELECTOR = /^:global\(html\[data-view="(?:maker|member|guest)"\]\)\s+\.[A-Za-z][A-Za-z0-9]*$/;
+const VIEW_SELECTOR = /^:global\(html\[(?:data-view="(?:maker|member|guest)"|data-view-shelf="(?:first|saved)"|data-view-book="other")\]\)\s+\.[A-Za-z][A-Za-z0-9]*$/;
 const SPACE_ONLY = /^(?:min-height|height|display|grid-template-[a-z-]+|grid-auto-[a-z-]+)$/;
+const LAMP_PLACE = /^:global\(html\[data-view-shelf="saved"\]\) \.skStand \{ --plate-end: var\(--plate-end-saved\); \}$/;
 
 /** CSS escapes undone, so `data\-view` and `\64 ata-view` read as `data-view`: `\` + 1 to 6 hex digits (+ one space) is that character, `\` + any other character is that character. */
 function unescapeCss(css: string): string {
@@ -200,7 +238,7 @@ function cssProblems(rel: string, text: string): string[] {
   // `selector { body }` with no braces inside the body; an @media wrapper is skipped because its own body holds a brace
   for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selectors = m[1].trim();
-    if (!/data-view/i.test(selectors)) continue;
+    if (!/data-view/i.test(selectors) || LAMP_PLACE.test(m[0].trim())) continue;
     const parts = selectors.split(",").map((s) => s.trim());
     for (const part of parts) if (!VIEW_SELECTOR.test(part)) found.push(`${rel}: selector "${part}" is not :global(html[data-view="..."]) followed by one local class`);
     for (const decl of m[2].split(";")) {
@@ -256,6 +294,12 @@ describe("only view.ts reads the remembered view", () => {
       `const k = VIEW_KEY`,
       `import { VIEW_KEY } from "./view"`,
       `type T = RememberedView`,
+      `const v = el.dataset.viewShelf`,
+      `const { viewBook } = el.dataset`,
+      `const v = el.dataset["viewShelf"]`,
+      `el.getAttribute("data-view-shelf")`,
+      `localStorage.getItem("ps-view-book")`,
+      `rememberLast("shelf", "first")`,
     ];
     for (const line of bad) expect(problemsIn("components/x.tsx", line), line).not.toEqual([]);
   });
@@ -278,7 +322,9 @@ describe("only view.ts reads the remembered view", () => {
       `@media (max-width: 820px) { :global(html[data-view="guest"]) .a { min-height: calc(100dvh - var(--app-tabbar-h, 0px)) !important; } }`,
       `:global(html[data-view="maker"]) .a, :global(html[data-view="member"]) .b { display: none; }`,
       `/* the data-view attribute is set by a script */ .a { color: red; }`,
+      `:global(html[data-view-shelf="first"]) .a { display: none; } :global(html[data-view-shelf="saved"]) .a, :global(html[data-view-book="other"]) .b { height: 1px; }`,
       `.a { content: "x"; visibility: hidden; }`,
+      `:global(html[data-view-shelf="saved"]) .skStand { --plate-end: var(--plate-end-saved); }`,
     ];
     for (const css of ok) expect(problemsIn("components/x.module.css", css), css).toEqual([]);
     const bad = [
@@ -288,11 +334,17 @@ describe("only view.ts reads the remembered view", () => {
       `:global(html[data-view="maker"]) .a { opacity: 1; }`,
       `:global(html[data-view="maker"]) .a { background: url(x.png); }`,
       `:global(html[data-view="maker"]) .a { --room: 1px; }`,
+      `:global(html[data-view-shelf="saved"]) .a { --plate-end: var(--plate-end-saved); }`,
+      `:global(html[data-view-shelf="saved"]) .skStand { --plate-end: var(--plate-end-saved); color: red; }`,
       `html[data-view="maker"] .a { display: block; }`,
       `html[data-view=maker] .a { display: block; }`,
       `[data-view="maker"] .a { display: block; }`,
       `:global([data-view="maker"]) .a { display: block; }`,
       `:global(html[data-view="admin"]) .a { display: block; }`,
+      `:global(html[data-view-shelf="all"]) .a { display: block; }`,
+      `:global(html[data-view-book="mine"]) .a { display: block; }`,
+      `:global(html[data-view-shelf="first"]) .a { opacity: 0; }`,
+      `:global(html[data-view="maker"][data-view-shelf="first"]) .a { display: block; }`,
       `:global(html[data-view="maker"]) .a::before { display: block; }`,
       `:global(html[data-view="maker"]) .a a { display: block; }`,
       `:global(html[data-view="maker"]) a { display: block; }`,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError, type BookStatus, type EditionStatus } from "@/lib/api";
-import { spineColour, type ShelfBook, type ShelfEdition } from "./spine";
+import { ApiError, type BookStatus, type EditionStatus, type Lane } from "@/lib/api";
+import { spineColour, spineWord, waitsInLine, type ShelfBook, type ShelfEdition } from "./spine";
 import {
   RESUME_GUARD_MS,
   actionKey,
@@ -8,6 +8,9 @@ import {
   hasResume,
   nextResumeSince,
   RESUME_AGAIN,
+  NO_KEY_HERE,
+  againLine,
+  goesOn,
   resumeArmed,
   RESUME_MARK_MS,
   resumePress,
@@ -276,8 +279,21 @@ describe("volumeLine", () => {
     expect(volumeLine(book({}, edition("cancelled", 0, 0)))).toBe("You stopped drawing. No pages drawn yet.");
   });
 
-  it("couldn't read the PDF names the file", () => {
-    expect(volumeLine(UNREADABLE)).toBe("We found no text to read in jataka-tales-scan.pdf. Try a PDF with selectable text.");
+  it("couldn't read the PDF: the server's own reason", () => {
+    const why = (error: string | null) => volumeLine({ ...UNREADABLE, error });
+    for (const reason of [
+      "This PDF is locked with a password. Upload one without a password.",
+      "We could not read this PDF. It may be damaged.",
+      "This PDF is too heavy to read. Try a smaller or simpler one.",
+      "This PDF has too many pages. We can read up to 3,000.",
+      "We could not read this PDF right now. Upload it again in a few minutes.",
+    ]) {
+      expect(why(reason)).toBe(reason);
+    }
+    // only a PDF with no text gets the advice about text
+    expect(why("The PDF has no extractable text.")).toBe("The PDF has no extractable text. Use a PDF with selectable text.");
+    expect(why("The PDF has no extractable body text.")).toBe("The PDF has no extractable body text. Use a PDF with selectable text.");
+    for (const none of [null, "", "  "]) expect(why(none)).toBe("This PDF could not be read.");
   });
 
   it("not drawn yet", () => {
@@ -301,6 +317,58 @@ describe("coverColour", () => {
     expect(coverColour(DRAWING)).toBe("sun");
     expect(coverColour(NOT_DRAWN)).toBe("blank");
     expect(coverColour(UNREADABLE)).toBe("cream");
+  });
+});
+
+describe("a volume that was drawn on the person's own key", () => {
+  const SAVED = { saved: true, tested_at: "2026-12-20T10:00:00Z" };
+  const yes = { can_start: true, code: null, message: null, resets_at: null };
+  const own = (code: string | null, over: Partial<ShelfEdition> = {}) => book({ id: "prince" }, edition(code ? "failed" : "cancelled", 5, 2, { provider_stop: code ? { code } : null, go_on: yes, go_on_lanes: ["own_key"], page_one_ready: true, ...over }));
+  const labels = (b: ShelfBook, key = SAVED as Parameters<typeof volumeActions>[2]) => volumeActions(b, null, key).map((a) => a.label);
+
+  it("Keep drawing when the key is here, and the request names lane and model", () => {
+    expect(labels(own("OWN_KEY_AWAY"))).toEqual(["Keep drawing", "Read the drawn pages"]);
+    expect(goesOn(own("OWN_KEY_AWAY"), SAVED)).toEqual({ who: { lane: "own_key", pair: "minimax-flash" } });
+    expect(resumeTarget(own("OWN_KEY_AWAY"), SAVED)).toBe("e1 own_key");
+  });
+  it("no key here, a wrong key, or today's starts used up: the book page says it", () => {
+    const today = { can_start: false, code: "OWN_KEY_TODAY", message: "Later.", resets_at: null } as ShelfEdition["go_on"];
+    for (const [b, key] of [[own("OWN_KEY_AWAY"), NO_KEY_HERE], [own("OWN_KEY_WRONG"), SAVED], [own("OWN_KEY_AWAY", { go_on: today }), SAVED], [own("OWN_KEY_CLOSED", { go_on_lanes: [] }), SAVED]] as const) {
+      expect(labels(b, key)[0]).toBe("Book page");
+      expect(goesOn(b, key)).toBeNull();
+      expect(resumeTarget(b, key)).toBeNull();
+    }
+  });
+  it("a manga on free pages goes on with them and says so; one from before own keys says nothing", () => {
+    expect(goesOn(own(null, { go_on_lanes: ["free", "own_key"] }), SAVED)).toEqual({ who: { lane: "free" } });
+    expect(labels(own(null, { go_on_lanes: ["free", "own_key"] }))[0]).toBe("Resume drawing");
+    expect(goesOn(CANCELLED, SAVED)).toEqual({ who: undefined });
+  });
+  it.each([
+    ["OWN_KEY_AWAY", "Paused while you were away."],
+    ["OWN_KEY_WRONG", "MiniMax said your key is wrong."],
+    ["OWN_KEY_NO_CREDIT", "Your MiniMax account has no credit left."],
+    ["OWN_KEY_LIMIT", "Your MiniMax key reached its limit."],
+    ["OWN_KEY_UNAVAILABLE", "MiniMax did not answer."],
+  ])("%s: the book page's words, and the count once", (code, words) => {
+    expect(volumeLine(own(code))).toBe(`${words} 2 of 5 pages drawn.`);
+  });
+  it("a pause is called one, on the spine and in the badge", () => {
+    expect(spineWord(own("OWN_KEY_AWAY"))).toBe("Paused · 2 of 5");
+    expect(spineWord(own("OWN_KEY_LIMIT"))).toBe("Stopped · 2 of 5");
+  });
+  it("one that has a place in the line waits; one that only gets ready does not", () => {
+    const queued = (queue: object | null) => book({}, edition("queued", 0, 0, { lane: "own_key", queue: queue as ShelfEdition["queue"] }));
+    expect(waitsInLine(queued({ ahead: 1, closed: false }))).toBe(true);
+    expect(waitsInLine(queued(null))).toBe(false);
+  });
+  it("Press again names the button that is there", () => {
+    expect(againLine(volumeActions(own("OWN_KEY_AWAY"), null, SAVED))).toBe("Press again to keep drawing.");
+    expect(againLine(volumeActions(CANCELLED))).toBe("Press again to resume drawing.");
+  });
+  it("nothing was sent, because the tab could not connect: exactly that, and no word that it may have started", async () => {
+    const said = "This browser could not connect to PanelSummary, so nothing was started. Try again in a moment.";
+    expect(await resumeAndOpen(own("OWN_KEY_AWAY"), { resume: vi.fn().mockRejectedValue(new ApiError(said, 412, { code: "NOT_CONNECTED" })), go: vi.fn(), lane: "own_key" })).toBe(said);
   });
 });
 
@@ -331,9 +399,10 @@ describe("resumeAndOpen (Resume drawing; the paid call is mocked here)", () => {
   });
 
   it("a real refusal keeps the server's sentence", async () => {
-    for (const status of [400, 403, 404, 409, 422]) {
+    for (const status of [400, 401, 403, 404, 409, 422]) {
       const said = await resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("Edition not found", status)), go: vi.fn() });
-      expect(said).toBe("Drawing could not be resumed. Edition not found. Try again in a moment.");
+      // signed out, or not allowed: trying again does not help
+      expect(said).toBe(`Drawing could not be resumed. Edition not found.${status === 401 || status === 403 ? "" : " Try again in a moment."}`);
     }
   });
 
@@ -431,6 +500,13 @@ describe("when Resume drawing appeared", () => {
     expect(nextResumeSince(null, null, "e1", 8000)).toBe(8000); // back: a new 400 ms
   });
 
+  it("the same edition, and another payer: the clock restarts, and a press that began before is none", () => {
+    const stopped = (lanes: Lane[]) => resumeTarget(book({ id: "prince" }, edition("cancelled", 56, 13, { go_on_lanes: lanes, go_on: null })), { saved: true, tested_at: "2026-12-20T10:00:00Z" });
+    const [free, own] = [stopped(["free", "own_key"]), stopped(["own_key", "free"])];
+    expect(free).not.toBe(own);
+    expect(nextResumeSince(100, free, own, 9000)).toBe(9000);
+    expect(nextResumeSince(100, own, stopped(["own_key"]), 9000)).toBe(100);
+  });
   it("nextResumeSince: the clock restarts when the edition behind Resume drawing changes", () => {
     expect(nextResumeSince(100, "e1", "e2", 9000)).toBe(9000);
   });
@@ -572,7 +648,10 @@ describe("what a reader of someone else's book is offered", () => {
     expect(volumeLine(asReader(book({}, edition("failed", 56, 13))))).toBe("13 pages to read.");
     expect(volumeLine(asReader(book({}, edition("failed", 56, 1))))).toBe("1 page to read.");
     expect(volumeLine(asReader(book({}, edition("cancelled", 0, 0))))).toBe("No pages to read yet.");
-    expect(volumeLine(asReader(UNREADABLE))).toBe("This book could not be read.");
+    expect(volumeLine(asReader(UNREADABLE))).toBe("This PDF could not be read.");
+    // the site owner on a member's book may edit it, so the server tells them why
+    const locked = "This PDF is locked with a password. Upload one without a password.";
+    expect(volumeLine({ ...UNREADABLE, can_make: false, error: locked })).toBe(locked);
     expect(volumeLine(asReader(PLAN))).toBe("Not drawn yet.");
     expect(volumeLine(asReader(READING))).toBe("Not drawn yet.");
     for (const b of [FINISHED, SHORT, DRAWING, CANCELLED, PROVIDER, UNREADABLE, NOT_DRAWN, PLAN, READING, book({}, edition("failed", 56, 13))]) {
@@ -582,5 +661,130 @@ describe("what a reader of someone else's book is offered", () => {
 
   it("a finished or drawing volume's line is the same for a reader and for its maker", () => {
     for (const b of [FINISHED, SHORT, DRAWING, DRAWING_NONE, PLANNING]) expect(volumeLine(asReader(b))).toBe(volumeLine(b));
+  });
+});
+
+describe("a member's free manga on the shelf", () => {
+  const FREE = { can_start: true, code: null, message: null, resets_at: null };
+  const no = (code: "FREE_PAGES_OUT" | "FREE_AGAIN_TODAY" | "FREE_DAY_BUDGET" | "ONE_RUN" | null) => ({ can_start: false, code, message: null, resets_at: null });
+  const stopped = (over: Partial<ShelfEdition> = {}) => book({ id: "mine" }, edition("failed", 10, 4, { provider_stop: { code: "FREE_PAGES_OUT" }, go_on: FREE, ...over }));
+
+  it("Resume drawing is there only when the server would accept it, else Book page", () => {
+    expect(actionsFor(stopped()).map((a) => a.label)).toEqual(["Resume drawing", "Read the drawn pages"]);
+    for (const code of ["FREE_PAGES_OUT", "FREE_AGAIN_TODAY", "FREE_DAY_BUDGET", "ONE_RUN", null] as const) {
+      const b = stopped({ go_on: no(code) });
+      // the drawn pages are on the book page: no second button that goes to the same place
+      expect(actionsFor(b)).toEqual([{ label: "Book page", kind: "primary", href: "/books/mine" }]);
+      expect(resumeTarget(b)).toBeNull();
+    }
+    expect(actionsFor(stopped({ go_on: no("FREE_PAGES_OUT"), page_one_ready: true }))).toEqual([
+      { label: "Book page", kind: "primary", href: "/books/mine" },
+      { label: "Read the drawn pages", kind: "secondary", href: "/books/mine/read?edition=e1&page=1" },
+    ]);
+  });
+  it("no answer about going on (the site owner, an older server) keeps Resume drawing", () => {
+    for (const go_on of [null, undefined]) expect(hasResume(actionsFor(stopped({ go_on })))).toBe(true);
+  });
+  it("why it stopped is one line with no MiniMax in it", () => {
+    const line = (code: string, status: EditionStatus = "failed") => volumeLine(stopped({ status, provider_stop: { code } }));
+    expect(line("FREE_PAGES_OUT")).toBe("Your free pages ran out. 4 of 10 pages drawn.");
+    expect(line("FREE_DAY_CAP")).toBe("Free pages were used up for the day. 4 of 10 pages drawn.");
+    expect(line("FREE_NOT_WORKING")).toBe("PanelSummary can't draw right now. 4 of 10 pages drawn.");
+    expect(line("FREE_SOMETHING_NEW")).toBe("PanelSummary can't draw right now. 4 of 10 pages drawn.");
+    for (const c of ["FREE_PAGES_OUT", "FREE_DAY_CAP", "FREE_NOT_WORKING"]) expect(line(c)).not.toMatch(/MiniMax|key|plan/i);
+  });
+  it("the day's shared pages are used up: when they come back, for as long as that is true", () => {
+    const RESET = "2026-12-23T00:00:00Z";
+    const line = (over: Partial<ShelfEdition>, now = "2026-12-22T18:00:00Z") => volumeLine(stopped({ provider_stop: { code: "FREE_DAY_CAP" }, go_on: { ...no("FREE_DAY_BUDGET"), resets_at: RESET }, ...over }), Date.parse(now));
+    // as the reader and the book page say it: "for now" when the server's day ends on the reader's own today (ruling 20)
+    const back = /Free pages are used up for (now\. They come back today|today\. They come back tomorrow) at [^.]+\./;
+    expect(line({})).toMatch(new RegExp(`^${back.source} 4 of 10 pages drawn\\.$`));
+    // it stopped for another reason: that, and why it cannot go on
+    expect(line({ status: "cancelled", provider_stop: null })).toMatch(new RegExp(`^You stopped drawing\\. ${back.source} 4 of 10`));
+    expect(line({ provider_stop: { code: "FREE_NOT_WORKING" } })).toMatch(new RegExp(`^PanelSummary can't draw right now\\. ${back.source} 4 of 10`));
+    // the day has ended while the shelf was open: "They come back today at 5:30" is over
+    expect(line({}, "2026-12-23T00:00:01Z")).toBe("Free pages were used up for the day. 4 of 10 pages drawn.");
+    expect(line({ status: "cancelled", provider_stop: null }, "2026-12-23T00:00:01Z")).toBe("You stopped drawing. 4 of 10 pages drawn.");
+    // a reader of somebody else's book is told nothing of it
+    expect(volumeLine(asReader(stopped({ go_on: { ...no("FREE_DAY_BUDGET"), resets_at: RESET } })))).toBe("4 pages to read.");
+  });
+  it("a manga that waits says where it stands in the line; with no place known, only that it is in line", () => {
+    const waits = (over: Partial<ShelfEdition>) => volumeLine(book({ id: "mine" }, edition("queued", 0, 0, { lane: "free", ...over })));
+    expect(waits({ queue: { ahead: 2, closed: false } })).toBe("In line: 2 books ahead of yours.");
+    expect(waits({ queue: { ahead: 0, closed: false } })).toBe("In line. Yours is next.");
+    expect(waits({ queue: { ahead: 0, closed: true } })).toBe("Making new manga is closed right now.");
+    expect(waits({ queue: null })).toBe("In line.");
+    expect(waits({ queue: { ahead: 1, closed: false }, page_total: 10, pages_accepted: 3 })).toBe("In line: 1 book ahead of yours. 3 of 10 pages drawn.");
+  });
+});
+
+describe("Resume drawing refused with the free pages' own reason", () => {
+  const go = () => undefined;
+  const refused = (code: string, message: string, resetsAt?: string) =>
+    resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError(message, 409, { code, resetsAt })), go, limit: 10, now: Date.parse("2026-12-22T18:00:00Z") });
+
+  it("says that reason and nothing that is not true ('Try again in a moment.')", async () => {
+    await expect(refused("FREE_PAGES_OUT", "You used your 10 free pages.")).resolves.toBe("You used your 10 free pages.");
+    await expect(refused("ONE_RUN", "You already have a manga being drawn. Wait until it is done, or stop it.")).resolves.toBe("You already have a manga being drawn. Wait until it is done, or stop it.");
+    await expect(refused("FREE_AGAIN_TODAY", "You continued a free manga 5 times today. Try again tomorrow.", "2026-12-23T00:00:00Z")).resolves.toMatch(/^You continued a free manga 5 times today\. You can continue (today|tomorrow) at \d{1,2}:\d{2}( am| pm)?\.$/);
+    await expect(refused("FREE_DAY_BUDGET", "Free pages are used up for today.", "2026-12-23T00:00:00Z")).resolves.toMatch(/^Free pages are used up for today\. They come back (today|tomorrow) at /);
+  });
+  it("a code that this page does not know: the server's own sentence, and nothing after it", async () => {
+    await expect(refused("FREE_LATER_RULE", "Free manga rest on Sundays")).resolves.toBe("Free manga rest on Sundays.");
+    await expect(refused("FREE_LATER_RULE", " ")).resolves.toBe("Drawing could not be resumed. Try again in a moment.");
+  });
+  it("another 409 keeps its words", async () => {
+    await expect(resumeAndOpen(CANCELLED, { resume: vi.fn().mockRejectedValue(new ApiError("This edition is complete.", 409)), go })).resolves.toBe("Drawing could not be resumed. This edition is complete. Try again in a moment.");
+  });
+});
+
+describe("a volume saved from the feed", () => {
+  const SAVED = { ...READER, saved: true, owner_handle: "reader_one" } as const;
+  const saved = (ed: ShelfBook["latest_edition"]): ShelfBook => ({ ...FINISHED, id: "justso", ...SAVED, latest_edition: ed });
+  const whole = saved(edition("complete", 35, 35));
+  const REMOVE = { label: "Remove from my shelf", kind: "quiet", action: "unsave" };
+
+  it("Read, the book page, and off the shelf again", () => {
+    expect(actionsFor(whole)).toEqual([
+      { label: "Read", kind: "primary", href: "/books/justso/read?edition=e1&page=1" },
+      { label: "Book page", kind: "secondary", href: "/books/justso" },
+      REMOVE,
+    ]);
+  });
+  it("with a saved place it goes on there, or starts again", () => {
+    expect(actionsFor(whole, 9).map((a) => [a.label, a.href])).toEqual([
+      ["Continue from page 9", "/books/justso/read?edition=e1&page=9"],
+      ["Start from page 1", "/books/justso/read?edition=e1&page=1"],
+      ["Book page", "/books/justso"],
+      ["Remove from my shelf", undefined],
+    ]);
+  });
+  it("one that is still drawn, or stopped, reads too: it came from the feed, where its first page stands", () => {
+    for (const ed of [edition("drawing", 38, 12, { page_one_ready: true }), edition("failed", 56, 13), edition("cancelled", 56, 13)]) expect(actionsFor(saved(ed)).map((a) => a.label)).toEqual(["Read", "Book page", "Remove from my shelf"]);
+  });
+  it("drawn again from the start, with no first page yet: the book page alone, and off the shelf", () => {
+    for (const ed of [edition("queued", 0, 0), edition("drawing", 38, 3, { page_one_ready: false }), null]) {
+      expect(actionsFor(saved(ed)).map((a) => [a.label, a.kind])).toEqual([["Book page", "primary"], ["Remove from my shelf", "quiet"]]);
+    }
+  });
+  it("the site owner's saved volume offers nothing that draws", () => {
+    expect(actionsFor({ ...whole, can_edit: true }).map((a) => a.label)).toEqual(["Read", "Book page", "Remove from my shelf"]);
+    expect(resumeTarget({ ...saved(edition("failed", 56, 13)), can_edit: true })).toBeNull();
+  });
+  it("the line says who made it, how many pages there are, and where it is from", () => {
+    expect(volumeLine(whole)).toBe("Made by @reader_one · 35 pages. Saved from the feed.");
+    expect(volumeLine(saved(edition("complete", 1, 1)))).toBe("Made by @reader_one · 1 page. Saved from the feed.");
+    expect(volumeLine(saved(edition("drawing", 38, 12)))).toBe("Made by @reader_one · 12 of 38 pages drawn. Saved from the feed.");
+    expect(volumeLine(saved(edition("queued", 0, 0)))).toBe("Made by @reader_one. Saved from the feed.");
+    expect(volumeLine({ ...whole, owner_handle: null })).toBe("35 pages. Saved from the feed.");
+    expect(volumeLine({ ...saved(null), owner_handle: null })).toBe("Saved from the feed.");
+  });
+  it("says nothing of a stop, a provider or a plan", () => {
+    const stopped = saved(edition("failed", 56, 13, { provider_stop: { code: "PROVIDER_LIMIT" } }));
+    expect(volumeLine(stopped)).toBe("Made by @reader_one · 13 of 56 pages drawn. Saved from the feed.");
+  });
+  it("its cover has the colour of its spine", () => {
+    expect(coverColour(whole)).toBe(spineColour("justso"));
+    expect(coverColour(saved(edition("drawing", 38, 12)))).toBe(spineColour("justso"));
   });
 });

@@ -6,7 +6,7 @@ import { FEATURES, type Features } from "@/lib/features";
 import { MeContext, type MeState } from "@/lib/me";
 import { SIGN_IN } from "@/lib/words";
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/shelf" }));
 
 import { SideRail } from "@/components/shell/SideRail";
 import { Modal } from "./Modal";
@@ -24,7 +24,7 @@ const reader: MeUser = {
   welcomed: true,
   handle_can_change_on: null,
 };
-const base: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, canDelete: false, refresh: async () => {} };
+const base: MeState = { status: "ready", user: null, signup: "open", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 const rail = (me: Partial<MeState>, features: Features = FEATURES) =>
   renderToStaticMarkup(createElement(MeContext.Provider, { value: { ...base, ...me } }, createElement(SideRail, { features })));
 
@@ -34,12 +34,13 @@ describe("the rail foot", () => {
     expect(out).toContain("Sample Reader");
     expect(out).toContain("@sample");
     expect(out).toMatch(/aria-hidden="true"[^>]*>S<\/div>/);
-    expect(out).not.toContain(SIGN_IN.railGuest);
+    expect(out).not.toContain("Read as a guest");
   });
 
   it("shows a guest the sentence and the Sign in button when anyone may sign in", () => {
     const out = rail({});
-    expect(out).toContain("Read as a guest. Sign in to keep your own shelf.");
+    expect(out).toContain(">Read as a guest. Sign in to save manga.</p>"); // making is closed: a guest is not asked to sign in for it
+    expect(rail({ making: "open" })).toContain(">Read as a guest. Sign in to save manga or make your own.</p>");
     expect(out).toMatch(/<button[^>]*>(?:(?!<\/button>).)*<span>Sign in<\/span><\/button>/);
     expect(out).not.toContain("@sample");
   });
@@ -84,8 +85,13 @@ describe("the sign-in dialog", () => {
     expect(out).toContain("Sign in to keep your shelf");
     expect(out).toContain("Sign in to keep your own shelf of manga.");
     expect(out).toContain("Continue with Google");
-    expect(out).toContain("We use your Google name, photo and email. We never post to your Google account.");
+    expect(out).toContain("We keep your Google name, email address, photo address and account id. We never post to your Google account.");
     expect(out).toContain("HI!");
+  });
+
+  it("links the Privacy page after the small print", () => {
+    expect(out).toMatch(/<a [^>]*href="\/privacy"[^>]*>(?:(?!<\/a>).)*Privacy/);
+    expect(out.indexOf('href="/privacy"')).toBeGreaterThan(out.indexOf("We never post to your Google account."));
   });
 
   it("has a Google link, not a script, that goes to the API with the page to come back to", () => {
@@ -107,6 +113,25 @@ describe("the sign-in dialog", () => {
     expect(out).not.toContain("10 free");
     expect(out).not.toMatch(/free manga/i);
     expect(Object.values(SIGN_IN).join(" ")).not.toMatch(/free/i);
+  });
+});
+
+describe("the sign-in dialog when making is open", () => {
+  const dialog = (me: Partial<MeState>) => renderToStaticMarkup(createElement(MeContext.Provider, { value: { ...base, ...me } }, createElement(SignInDialog, { next: "/upload", onClose: () => {} })));
+
+  it("says what a member can do and the free pages, as the one bold line", () => {
+    const html = dialog({ making: "open" });
+    expect(html).toMatch(/<h2[^>]*>Sign in to make your own manga<\/h2>/);
+    expect(html).toContain("Sign in to save manga to your shelf and make your own. <b>You get 10 free manga pages.</b>");
+    expect(html).not.toMatch(/\b[Ss]hare\b/);
+  });
+  it("keeps today's words while making is closed, while we ask, and when the server did not answer: no free pages are promised", () => {
+    for (const me of [{ making: "owner" as const }, { status: "loading" as const, making: "open" as const }, { status: "offline" as const, making: "open" as const }]) {
+      const html = dialog(me);
+      expect(html).toContain("Sign in to keep your shelf");
+      expect(html).toContain("Sign in to keep your own shelf of manga.");
+      expect(html).not.toMatch(/free/i);
+    }
   });
 });
 

@@ -19,7 +19,7 @@
 <img alt="Model: MiniMax M3.1 Flash" src="https://img.shields.io/badge/model-MiniMax%20M3.1%20Flash-6B4FBB">
 
 [Why](#why-panelsummary) · [Features](#features) · [Examples](#examples) · [The app](#the-app) ·
-[How it works](#how-it-works) · [Quality](#quality) · [Quick start](#quick-start) · [Roadmap](#roadmap) · [License](#license)
+[How it works](#how-it-works) · [Quality](#quality) · [Quick start](#quick-start) · [Your own key](#your-own-model-key) · [Roadmap](#roadmap) · [License](#license)
 
 | *The Happy Prince*, Oscar Wilde | *Self-Reliance*, Ralph Waldo Emerson | *Just So Stories*, Rudyard Kipling |
 |---|---|---|
@@ -64,7 +64,10 @@ which parts of the book it adapts, and the reader can show them.
   and a light and a dark theme. The app screens use the v0.4 "Weekly Shonen" look: hard black lines, flat
   shadows and one orange main action ([`docs/design/README.md`](docs/design/README.md)).
 - **Runs on your computer.** Your books and pages stay in a local database. Only the book text and page previews go
-  to MiniMax, through the worker. The app makes no other third-party request and has no telemetry.
+  to MiniMax. The app makes no other third-party request (but for the sign-in with Google, when you set it up) and has no
+  telemetry.
+- **With a key of your own.** A site can let people draw with their own MiniMax key. It stays in their browser and never
+  comes to the server: [how that works, and how to check it](#your-own-model-key).
 - **Low cost.** A whole book cost about $0.70 to $2.00 in the v0.3 runs (estimates at MiniMax-M3 rates, not a bill).
 - **Measured, release by release.** [`docs/METRICS.md`](docs/METRICS.md) shows the quality, the time, the cost and the
   tokens of every release on the same books, with what got better and what got worse.
@@ -183,10 +186,12 @@ MongoDB: edition, artifacts, pages (spec + SVG + panel geometry + receipts)
 Reader: shows the persisted SVG; panel mode moves the camera over the stored geometry
 ```
 
-- **One path to the model.** Every MiniMax call goes through `apps/agent-worker`, which runs
+- **One path to the model.** Every MiniMax call for a manga is made by `apps/agent-worker`, which runs
   a sealed Pi session (`packages/agent-runtime`, Pi 0.80.10 pinned): no built-in tools, no
   ambient files, only the goal's domain tools, source text tagged as untrusted data, and
-  limits on turns, tool calls, submissions, cost and time. The backend never holds the key.
+  limits on turns, tool calls, submissions, cost and time. The backend never holds the key. When a
+  manga draws with [a person's own key](#your-own-model-key), the worker does not hold one either: it
+  sends the call to the person's open tab, and the tab asks MiniMax.
 - **Goals and tools.** Understanding and plan submit one JSON candidate each; a validator
   replies `ACCEPTED` or lists every error to fix. A page goal can `preview_page` (the
   renderer's issues plus the rendered PNG for M3 vision) before `submit_page`.
@@ -328,9 +333,10 @@ recorded on every edition. See D13 in `docs/decisions.md` for the current values
 
 ### Sign-in, and a signed-in session without Google
 
-Since step 2 of v0.4, people sign in with Google and every book has an owner. Only the owner of the site can
-upload and draw; anyone can read the public manga, signed in or not. The API reads these settings (from its
-environment or `backend/.env`; never put a value in the repository):
+Since step 2 of v0.4, people sign in with Google and every book has an owner. Unless `MAKING` is `open`, only the
+owner of the site can upload and draw; anyone can read the public manga, signed in or not. They stand in the feed
+(`/feed`) once their first page is drawn; until then only their maker and the owner of the site see them. The API reads these
+settings (from its environment or `backend/.env`; never put a value in the repository):
 
 | Setting | What it is |
 |---|---|
@@ -340,12 +346,13 @@ environment or `backend/.env`; never put a value in the repository):
 | `CORS_ORIGINS` | The exact web origins the API accepts writes from. |
 | `OWNER_EMAIL` | The one Google address that signs in as the owner of the site. It must be exactly the address Google reports. |
 | `SIGNUP_MODE` | `owner` (the default: only the owner may sign up) or `open` (anyone). |
+| `MAKING` | `owner` (the default: only the owner of the site adds books and draws) or `open` (every signed-in person adds books and draws; members' runs are drawn one at a time, after the owner's, and each member has 10 free pages, which the key of the site pays). The API and the job runner both read it, and both need the same value. |
 | `COOKIE_SECURE` | The session cookie is `Secure` unless this is `false`. Only a local stack on plain http turns it off. |
 | `API_DOCS` | `true` serves `/docs`. Off by default. |
 
 `./start.sh` takes the Google values and `OWNER_EMAIL` from the environment (or the macOS Keychain items it
-names in its header), starts with `SIGNUP_MODE=open`, `COOKIE_SECURE=false` and `API_DOCS=true`, and says in one
-line whether sign-in is set up. It never prints a value. Without Google values the stack still starts, with sign-in off.
+names in its header), starts with `SIGNUP_MODE=open`, `MAKING=open`, `COOKIE_SECURE=false` and `API_DOCS=true` (`MAKING=owner ./start.sh`
+gives you the closed site), and says in one line whether sign-in is set up. It never prints a value. Without Google values the stack still starts, with sign-in off.
 
 To look at the app signed in without going to Google, make a test session. Run it from `backend/`, with the
 same `MONGODB_URL` and `DB_NAME` as the API (a different database gives a token that the API reads as a guest):
@@ -353,13 +360,13 @@ same `MONGODB_URL` and `DB_NAME` as the API (a different database gives a token 
 ```sh
 cd backend
 DEV_SESSIONS=1 MONGODB_URL=mongodb://127.0.0.1:27018 DB_NAME=panelsummary \
-  .venv/bin/python -m app.dev_session owner --out ../.dev/owner-session.json    # or: member
+  .venv/bin/python -m app.dev_session owner --out ../.dev/owner-session.json    # or: member, writer
 ```
 
 It refuses unless `DEV_SESSIONS=1` is set and the database is one plain address on this machine. It writes the
 cookie's name and the token to a private file (mode 600) and never prints the token. The owner session is the
 owner of the site only when the API runs with `OWNER_EMAIL=owner@example.test` (the sample owner's address). The
-fixture seed and the look scripts use the same two sample people; see `scripts/look/README.md`.
+fixture seed and the look scripts use the same three sample people; see `scripts/look/README.md`.
 
 ### Move an existing library to step 2
 
@@ -375,6 +382,31 @@ cd backend
 Run it with the same settings file the service uses (`MONGODB_URL`, `DB_NAME` and `OWNER_EMAIL` decide
 everything). The steps for a live site, each with a check and an undo, are in
 [`docs/v0.4/STEP2-GO-LIVE.md`](docs/v0.4/STEP2-GO-LIVE.md).
+
+### Move an existing library to step 3
+
+Step 3 shows people only the manga that stand in the feed. Give the finished ones their place before the new code runs, in the
+same way:
+
+```sh
+.venv/bin/python -m app.migrate step3            # a dry run: it prints five counts, and the first two must be 0
+.venv/bin/python -m app.migrate step3 --apply    # writes; running it again changes nothing
+```
+
+With one of the first two counts above 0 the new code does not start. What to do then, and the steps for a live site, are in
+[`docs/v0.4/STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md). A local library needs no more than the two commands: the job runner looks for
+missing places at each start, too.
+
+Books that an earlier release read may show a title or an author that only the PDF's hidden data has (the user of a computer, the name of
+a file), or a section that has the name of a file. This finds them, and puts them right:
+
+```sh
+.venv/bin/python -m app.migrate names                        # a dry run: it reads each PDF again and prints counts, and the ids of the books
+.venv/bin/python -m app.migrate names --apply --skip <id>    # writes, but not to this book; running it again changes nothing
+```
+
+It can take a good name away, when the cover is a picture. So keep the old names first, read them, and skip the books whose names are right:
+step 9, item 4 of [`STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md) has the commands for that, and for the way back.
 
 ### Try it without a MiniMax key
 
@@ -444,7 +476,8 @@ In replay mode the first-run status line and Settings say "Replay worker: no Min
 11. **Sources.** The Sources drawer lists what the page conveys, each panel's PDF pages (links to
     the source viewer), and every line with its fidelity label.
 12. **Settings.** Choose a light, dark or system theme (it is kept in this browser and applied before the page shows). Settings also shows the server status, the
-    models, the limits, what leaves the computer, and the plan review switch.
+    models, the limits, what leaves the computer, the plan review switch and, where the site allows it, a model key of
+    your own.
 13. **The sample.** "Read the sample" on the first run installs the built-in edition "Four Tales by
     Hans Christian Andersen" (18 pages, public-domain text). It makes no model call. It is a real
     v0.1 run, so it shows the run's real cost and time, and it is a first draft.
@@ -456,6 +489,58 @@ pages with a plain reason and the technical detail. The shelf card and the progr
 red "N of M drawn, K missing" and the edition ends `completed_with_failures`. In the reader, the
 page shows "This page could not be drawn", the reason, the number of failed pages, a "Retry
 failed pages" button and a link back to the book. Retry redraws only the failed pages.
+
+## Your own model key
+
+A person can draw a manga with a MiniMax key of their own, where the site allows it. They add the key in Settings,
+"Model and key", and choose "My own key" under "Draw with". The key is kept in that browser (IndexedDB) and never comes
+to the server. The worker does its work as always, but each call to the model goes a longer way: from the worker to the
+API, from there over a WebSocket to the person's open tab, and from the tab to MiniMax, with the key. The answer comes
+back the same way. MiniMax bills the person, and the site's key is not used. When the tab is closed the drawing pauses,
+and "Keep drawing" goes on with it.
+
+| Setting | Read by | What it is |
+|---|---|---|
+| `OWN_KEY` | API and job runner, the same value | Who may draw with a key of their own: `off` (the default: nobody), `owner` (the owner of the site) or `open` (every signed-in person; to start a new manga they must also be allowed to make one, see `MAKING`). |
+| `OWN_KEY_STARTS_PER_DAY` | API | How often a person may start or go on with a manga on their own key in one day, in UTC. 10 unless you set it. The owner of the site is not counted. |
+| `RELAY_URL` | agent worker | Where the worker sends these calls: the API's own address on the same machine, for example `http://127.0.0.1:8000/internal/relay`. Without it the worker takes no such work. |
+| `RELAY_MAX_CONCURRENCY` | agent worker and job runner, the same value | How many of these goals run at once. 4 unless you set it, beside the 4 of `AGENT_MAX_CONCURRENCY`. Each is a process of its own and takes about 0.5 to 0.6 GB of memory. The runner shares the places out: two manga that are drawn at once get them in turn. |
+
+To try it: `OWN_KEY=open ./start.sh`, which sets the rest. A server of your own must start the API with
+`python -m app.serve`, as one process, because the open tabs are in its memory. Started in another way the site works, but
+own keys stay closed and the log says so. What nginx needs is in [`docs/v0.4/STEP3-GO-LIVE.md`](docs/v0.4/STEP3-GO-LIVE.md).
+
+### Check it yourself
+
+You do not have to believe the sentence "never comes to the server".
+
+**In your browser.** Open the developer tools, go to the Network tab, and only then add your key and press "Test key".
+There is one request to `api.minimax.io` with the key in its `Authorization` header (and the browser's own question before
+it, a "preflight", without it). Now filter the list by the site's own address, and search these requests for a piece from
+the middle of the key: their addresses, headers and bodies. Do the same while a manga draws, also in the messages of the
+socket `relay`. You find what each step sends and gets, and no key.
+
+**In the code.** The field in Settings (`frontend/components/settings/OwnKeyForm.tsx`) hands the key to four files, `keyStore.ts`,
+`pairs.ts`, `relayTab.ts` and `testKey.ts` in [`frontend/lib/ownKey/`](frontend/lib/ownKey), which keep it and use it. It goes into a
+request in one place, the function `ask` in `relayTab.ts`, and the only address there is MiniMax's. Tests hold that, and that nothing on the site wraps `fetch` or installs a service
+worker, which could see that request (`frontend/lib/ownKey/source.test.ts`, `frontend/lib/csp.test.ts`).
+
+**With the proof.** A program draws mangas with the real API, job runner and worker, a made-up key and a fake provider. It
+searches what the servers received, logged and stored for the key: whole, in pieces, and written in other ways. It runs in
+CI too. You need no key for it:
+
+```sh
+node scripts/own-key-proof/run.mjs --mode both                  # one manga on the site's key, one on a person's, compared
+node scripts/own-key-proof/run.mjs --mode own-key --story all   # a provider that sends the key back, a closed tab, Stop
+node scripts/own-key-proof/run.mjs --mode own-key --plant all   # six faults put in on purpose: each must be found
+```
+
+[`scripts/own-key-proof/README.md`](scripts/own-key-proof/README.md) says what is searched, and under "What it cannot find"
+what is not.
+
+**What none of this can show.** Whoever serves a web page can change its code. This shows what the code in this repository
+does. If you do not want to trust the site, run your own copy. A browser extension that may read pages can read a page, and
+with it the key that you type into it. To end a key for certain, delete it at MiniMax.
 
 ## Development
 
@@ -473,6 +558,7 @@ repository root.
 (cd packages/agent-runtime && npx tsc --noEmit && npx vitest run)
 (cd packages/manga-render && npx tsc --noEmit && npx vitest run)
 (cd frontend && npx tsc --noEmit && npm test)
+node scripts/own-key-proof/run.mjs --mode both              # a person's own key stays out (starts its own servers)
 python3 -m unittest discover -s scripts/acceptance/judge    # the judge tools (no model call)
 ./stop.sh                                                  # the build below must not run while the stack runs
 (cd frontend && npm run build)
@@ -551,9 +637,11 @@ The limits that the tracks measured are listed here. The detail is in
   across pages, and props that the closed vocabulary draws loosely. See
   [`docs/rebuild/ACCEPTANCE.md`](docs/rebuild/ACCEPTANCE.md) and the track notes in `docs/launch/`
   `docs/v0.2/` and `docs/v0.3/`. The built-in sample is a v0.1 run, not a v0.3 run.
-- **What leaves the computer.** Only the book text and page previews go to MiniMax, through the
-  worker. The app makes no other third-party request: the fonts are in the repository and
-  Next.js telemetry is off.
+- **What leaves the computer.** Only the book text and page previews go to MiniMax: from the
+  worker, or from the browser when a manga draws with [a person's own key](#your-own-model-key).
+  "Test key" in Settings sends MiniMax one short greeting. If you set up the sign-in with Google, the
+  browser goes to Google for it and the API asks Google who signed in. The app makes no other
+  third-party request: the fonts are in the repository and Next.js telemetry is off.
 
 ## Roadmap
 

@@ -5,7 +5,7 @@
  *   export SEED_BOOKS_DIR=<folder with the three PDFs below>
  *   # from the repository root:
  *   apps/agent-worker/node_modules/.bin/tsx frontend/scripts/seed-fixture.ts \
- *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty] [--with-unreadable] [--with-reading] [--with-visitor-books]
+ *     --storage <dir> [--state drawing|drawing-start|done|cancelled|complete|provider-stop|review|failed|empty|feed|free-...] [--with-unreadable] [--with-reading] [--with-visitor-books] [--with-saves] [--new-writer]
  *
  * SEED_BOOKS_DIR (required for every state but "empty", which writes no book): the folder that holds the three PDFs the
  * fixture parses, by these names: happy-prince-and-other-tales.pdf, civil-disobedience.pdf, happy-prince-two-tales.pdf
@@ -30,6 +30,9 @@
  *   everyone but Sample Owner) and "Stopped Fixture Tales" (public, its run stopped by the model service: failed edition with a
  *   provider_stop, pages 1-6 drawn, 7 and 8 never tried). Their PDFs are the Happy Prince file with a few bytes added, so the
  *   hash differs (a person holds one book per PDF). Not combined with --state empty.
+ * - with --with-saves, each of the three people has saved every public manga of the others that has its first page: the shelf's second
+ *   row. With --state free-out all three have one, for in that state Sample Writer has made a manga too.
+ * - with --new-writer, Sample Writer has never been here: the app asks them for their handle, as after a first sign-in.
  *
  * The fixture's source references (units u01..u12 on pages 1..6) are
  * re-pointed at the real PDF: each fixture unit is matched to the PDF page
@@ -51,20 +54,39 @@
  * --state failed    the run failed before any page: the understanding step failed twice (as the job runner records a
  *                   crash: "RuntimeError: understanding failed after 2 attempts: ..."), no plan, no pages, job failed
  * --state empty     no books at all: the empty shelf (not combined with --with-unreadable)
+ * --state feed      a feed to look at: the state "done", and beside Happy Prince eleven more public manga by four people (the three below and
+ *                   "Sample Maker", who has no session), one of them with one page only. Sample Reader saved three. Sample Writer also has a
+ *                   private one and one that the site owner hid. Their pages are those of the two saved runs in scripts/fixtures/replays, a
+ *                   few of them for each manga (FEED), drawn now by the renderer
  *
- * Every book belongs to Sample Owner (the database side sets `owner_id`); all are public except the unreadable scan.
+ * A member's free pages (the stack must run with MAKING=open, as ./start.sh does; signInAs(context, "writer")). Sample Writer's own books are
+ * "Writer Fixture Essay" (not drawn) and "Writer Fixture Tales" (a copy of the Happy Prince run, drawn with free pages):
+ * --state free-ready    the essay can be drawn: 10 of 10 free pages left
+ * --state free-queued   the essay waits in line behind Sample Owner's Happy Prince, which is being drawn (as in the state "drawing")
+ * --state free-out      0 of 10 left: the tales are done (6 pages), the essay can't be drawn (OUT OF INK)
+ * --state free-out-mid  the tales stopped at page 7, when the free pages were used up
+ * --state free-day      everybody's money of the day is used up: the tales stopped at page 7 for it, the essay can't be drawn today, and 4 of 10
+ *                       are left. It ends at the next 00:00 UTC, as on the real site
  *
- * Every run wipes its six collections first and uses stable ids, so a state replaces the
+ * A run "at work" belongs to its lane and has a lease of LEASE_HOURS, so no job runner takes it up while somebody looks at it. The lease ends,
+ * else the run would keep the free lane closed on this database for good (backend/app/lanes.py). After it, the runner of the stack goes on
+ * with the run: the fixture stack has the replay worker (scripts/look/README.md), so that costs nothing.
+ *
+ * Every book belongs to Sample Owner but the writer's two; all are public except the unreadable scan. A book whose first page is drawn is in
+ * the feed, as the server puts it there; of the others only their makers and the site owner know.
+ *
+ * Every run wipes its collections first (what is counted of free pages too) and uses stable ids, so a state replaces the
  * previous one and URLs survive a reseed. Nothing here calls a model.
  *
- * Every run (also "empty") also writes two signed-in people, "Sample Owner" (role owner, handle sample_owner) and
- * "Sample Reader" (role member, handle sample), a session for each, and the two cookie tokens to
- * .dev/fixture-sessions.json at the repository root: {"cookie": "ps_session", "owner": "<token>", "member": "<token>"}
- * (mode 600, git-ignored; the same tokens on every reseed while the file holds both people; the tokens are never printed). scripts/look/session.mjs reads it.
+ * Every run (also "empty") also writes three signed-in people, "Sample Owner" (role owner, handle sample_owner),
+ * "Sample Reader" (role member, handle sample) and "Sample Writer" (role member, handle writer; owns a book in the free states only), a session
+ * for each, and the three cookie tokens to .dev/fixture-sessions.json at the repository root:
+ * {"cookie": "ps_session", "owner": "<token>", "member": "<token>", "writer": "<token>"}
+ * (mode 600, git-ignored; the same tokens on every reseed while the file holds all three people; the tokens are never printed). scripts/look/session.mjs reads it.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isAcceptable, renderPage } from "../../packages/manga-render/src/index.ts";
 import type { MangaPageSpec, SourceRef } from "../../packages/manga-render/src/contracts.ts";
@@ -75,6 +97,9 @@ const PYTHON = path.join(REPO, "backend/.venv/bin/python");
 const HELPER = path.join(__dirname, "seed_fixture_db.py");
 /** The three PDFs the fixture parses, by file name, in the folder SEED_BOOKS_DIR. */
 const BOOK_FILES = { prince: "happy-prince-and-other-tales.pdf", civil: "civil-disobedience.pdf", twoTales: "happy-prince-two-tales.pdf" } as const;
+
+/** The book of the installed sample, for the state "feed". */
+const ANDERSEN_PDF = path.join(REPO, "backend/samples/andersen/andersen-four-tales.pdf");
 
 /** The paths of the three PDFs, from SEED_BOOKS_DIR. Stops the seed with one line when the variable is unset or a file is missing. */
 function bookPaths(): Record<keyof typeof BOOK_FILES, string> {
@@ -95,6 +120,37 @@ function bookPaths(): Record<keyof typeof BOOK_FILES, string> {
 
 const STATES = ["drawing", "drawing-start", "done", "cancelled", "complete", "provider-stop", "review", "failed", "empty"] as const;
 type State = (typeof STATES)[number];
+/** The states of a member with free pages, and the state of Sample Owner's own manga in each. */
+const FREE_STATES = { "free-ready": "done", "free-queued": "drawing", "free-out": "complete", "free-out-mid": "done", "free-day": "done" } as const satisfies Record<string, State>;
+type FreeState = keyof typeof FREE_STATES;
+const isFree = (state: string): state is FreeState => Object.hasOwn(FREE_STATES, state);
+
+/** The sample people's ids (SAMPLE_IDS and MAKER_ID in seed_fixture_db.py). */
+const OWNER_ID = "5a3b00000000000000000001";
+const READER_ID = "5a3b00000000000000000002";
+const WRITER_ID = "5a3b00000000000000000003";
+const MAKER_ID = "5a3b00000000000000000004";
+
+/** The manga of the state "feed", newest first. `pages`: the first and the last page of the saved run that it takes. */
+const FEED: { title: string; maker: string; run: keyof typeof RUNS; pages: [number, number]; is?: "private" | "hidden"; saved?: true }[] = [
+  { title: "The Emperor's New Clothes", maker: WRITER_ID, run: "andersen-18", pages: [1, 6], saved: true },
+  { title: "A Christmas Tree in a Match", maker: WRITER_ID, run: "andersen-18", pages: [17, 18] },
+  { title: "The Nightingale and the Rose", maker: MAKER_ID, run: "happy-prince-two-tales", pages: [15, 22], saved: true },
+  { title: "The Little Match Girl", maker: OWNER_ID, run: "andersen-18", pages: [15, 18], saved: true },
+  { title: "The Real Princess", maker: READER_ID, run: "andersen-18", pages: [13, 14] },
+  { title: "The Window of the Seamstress", maker: WRITER_ID, run: "happy-prince-two-tales", pages: [5, 6], is: "private" },
+  { title: "The Swineherd", maker: MAKER_ID, run: "andersen-18", pages: [7, 12] },
+  { title: "The Garret", maker: WRITER_ID, run: "happy-prince-two-tales", pages: [7, 8], is: "hidden" },
+  { title: "The Happy Prince and the Swallow", maker: WRITER_ID, run: "happy-prince-two-tales", pages: [1, 14] },
+  { title: "Twenty Mattresses", maker: READER_ID, run: "andersen-18", pages: [14, 14] },
+  { title: "Two Looms and No Cloth", maker: MAKER_ID, run: "andersen-18", pages: [2, 4] },
+  { title: "The Pot That Sang", maker: OWNER_ID, run: "andersen-18", pages: [10, 12] },
+  { title: "One Red Rose", maker: MAKER_ID, run: "happy-prince-two-tales", pages: [19, 21] },
+];
+/** The author of each saved run's book. */
+const RUNS = { "andersen-18": "Hans Christian Andersen", "happy-prince-two-tales": "Oscar Wilde" } as const;
+/** How long a seeded run "at work" is left alone by a job runner. */
+const LEASE_HOURS = 2;
 
 function arg(name: string): string | undefined {
   const i = process.argv.indexOf(`--${name}`);
@@ -128,6 +184,14 @@ function python(args: string[], input?: string): string {
   return run.stdout;
 }
 
+/** One page of a saved plan. */
+interface PlannedPage {
+  page_number: number;
+  section_id: string;
+  beat: string;
+  claims: string[];
+  units: string[];
+}
 interface ParsedUnit {
   id: string;
   section_id: string;
@@ -201,15 +265,20 @@ const OMITTED = [{ claim: "c15", reason: "A side remark about the Charity Childr
 function main() {
   const storage = arg("storage");
   if (!storage) throw new Error("--storage <dir> is required (the backend's STORAGE_DIR)");
-  const state = (arg("state") ?? "drawing") as State;
-  if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${state} (one of ${STATES.join(", ")})`);
+  const asked = arg("state") ?? "drawing";
+  const free = isFree(asked) ? asked : null;
+  const feed = asked === "feed";
+  const state: State = free ? FREE_STATES[free] : feed ? "done" : (asked as State);
+  if (!(STATES as readonly string[]).includes(state)) throw new Error(`unknown --state ${asked} (one of ${[...STATES, "feed", ...Object.keys(FREE_STATES)].join(", ")})`);
+  const people = { writer: { ...(process.argv.includes("--new-writer") ? { welcomed: false } : {}), ...(free === "free-out" || free === "free-out-mid" ? { free_pages_used: 10 } : free === "free-day" ? { free_pages_used: 6 } : {}) } };
   const withUnreadable = process.argv.includes("--with-unreadable");
   const withReading = process.argv.includes("--with-reading");
   const withVisitorBooks = process.argv.includes("--with-visitor-books");
+  const withSaves = process.argv.includes("--with-saves");
   if (state === "empty") {
-    if (withUnreadable || withReading || withVisitorBooks) throw new Error("--state empty writes no books; leave out --with-unreadable, --with-reading and --with-visitor-books");
+    if (withUnreadable || withReading || withVisitorBooks || withSaves) throw new Error("--state empty writes no books; leave out --with-unreadable, --with-reading, --with-visitor-books and --with-saves");
     // the collections are wiped and nothing is written: the empty shelf
-    const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [] })));
+    const out = JSON.parse(python(["insert"], JSON.stringify({ storage_dir: path.resolve(storage), books: [], people })));
     console.log(JSON.stringify({ ...out, state }, null, 2));
     return;
   }
@@ -543,9 +612,10 @@ function main() {
     message: finished ? finishedMessage : drawingStart ? `0 of ${pageTotal} pages ready` : `Page 6 is ready (6 of ${pageTotal})`,
     error: providerStop ? providerReason : runFailed ? runError : null,
     cancel_requested: cancelled,
-    // a far-future lease: a job runner started for upload tests never adopts this job
+    lane: "owner",
+    started_by: OWNER_ID,
     lease_owner: finished ? null : "frontend-fixture",
-    lease_expires_at: finished ? null : { $ahead: 10 * 365 * 86400 },
+    lease_expires_at: finished ? null : { $ahead: LEASE_HOURS * 3600 },
     attempts: 1,
     events: finished ? [...events, { at: minutes(1), stage: jobStatus, message: finishedMessage }] : events,
     created_at: minutes(24),
@@ -573,6 +643,8 @@ function main() {
     book_id: princeBookId,
     status: review ? "awaiting_plan_review" : complete ? "complete" : providerStop || runFailed ? "failed" : done ? "completed_with_failures" : cancelled ? "cancelled" : "drawing",
     job_id: genJobId,
+    lane: "owner",
+    started_by: OWNER_ID,
     policy,
     understanding_id: runFailed ? null : understandingId,
     plan_id: runFailed ? null : planId,
@@ -685,7 +757,7 @@ function main() {
   // A scan: a PDF with no text layer. The parse job fails, the book keeps its file name as its title
   // (what the upload route does) and has no source and no edition. The PDF is a blank page made by the helper.
   const scanBookId = oid("book:jataka-tales-scan");
-  const scanError = "This PDF has no text we can select.";
+  const scanError = "The PDF has no extractable text."; // the parser's own words (backend/app/sources/pdf_source.py)
   const scanBook = {
     pdf_blank: true,
     doc: {
@@ -755,16 +827,28 @@ function main() {
   const stoppedBookId = oid("book:stopped-fixture-tales");
   const privateEditionId = oid("edition:private-fixture-tales:1");
   const stoppedEditionId = oid("edition:stopped-fixture-tales:1");
-  const visitorBooks = (() => {
-    if (!withVisitorBooks) return null;
-    const one = (tag: string, bookId: string, editionId: string, title: string, created: number, stopped: boolean) => {
+  type Stop = { error: string; message: string; provider_stop: Record<string, unknown> };
+  const providerStopped: Stop = {
+    error: `MiniMax refused the request: ${providerMessage}. Nothing more was sent. Resume when the limit resets or after you add credits.`,
+    message: "Stopped: the model provider refused the request",
+    provider_stop: { code: "PROVIDER_LIMIT", type: "rate_limit_error", http_status: 429, message: providerMessage, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7 },
+  };
+  /** A free run that stopped by itself at page 7, as the job runner records it (backend/app/jobs/free_run.py, stop). */
+  const freeStopped = (code: "FREE_PAGES_OUT" | "FREE_DAY_CAP"): Stop => {
+    const day = 86_400_000;
+    const said = code === "FREE_PAGES_OUT" ? "You used your 10 free pages." : "Free pages are used up for today.";
+    const resets_at = code === "FREE_PAGES_OUT" ? null : new Date((Math.floor(Date.now() / day) + 1) * day).toISOString();
+    return { error: said, message: said, provider_stop: { code, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7, resets_at } };
+  };
+  /** A copy of the Happy Prince run with ids of its own: in the state of that run, or stopped after page 6. `whose`: a member's, drawn with free pages. */
+  const copyOfTheRun = (tag: string, bookId: string, editionId: string, title: string, created: number, visibility: "public" | "private", stop: Stop | null, whose?: string) => {
       const jobId = oid(`job:generate:${tag}`);
       const understandingId2 = oid(`artifact:understanding:${tag}`);
       const planId2 = oid(`artifact:plan:${tag}`);
       const book = bookDoc(bookId, prince, "happy-prince-and-other-tales.pdf", created);
       book.doc.title = title;
-      const doc = { ...book.doc, visibility: stopped ? "public" : "private" };
-      const stopReason = `MiniMax refused the request: ${providerMessage}. Nothing more was sent. Resume when the limit resets or after you add credits.`;
+      const doc = { ...book.doc, visibility, ...(whose ? { owner_id: whose } : {}) };
+      const lane = whose ? { lane: "free", started_by: whose } : {};
       return {
         // the Happy Prince file with a marker added after its end: the same pages, another hash
         pdf_source: HAPPY_PRINCE_PDF,
@@ -777,8 +861,9 @@ function main() {
           _id: jobId,
           book_id: bookId,
           edition_id: editionId,
-          ...(stopped
-            ? { status: "failed", stage: "failed", message: "Stopped: the model provider refused the request", error: stopReason, cancel_requested: false, lease_owner: null, lease_expires_at: null, finished_at: minutes(1) }
+          ...lane,
+          ...(stop
+            ? { status: "failed", stage: "failed", message: stop.message, error: stop.error, cancel_requested: false, lease_owner: null, lease_expires_at: null, finished_at: minutes(1) }
             : {}),
         },
         edition: {
@@ -788,16 +873,10 @@ function main() {
           job_id: jobId,
           understanding_id: understandingId2,
           plan_id: planId2,
-          ...(stopped
-            ? {
-                status: "failed",
-                error: stopReason,
-                coverage: {},
-                pages_failed: 0,
-                finished_at: minutes(1),
-                provider_stop: { code: "PROVIDER_LIMIT", type: "rate_limit_error", http_status: 429, message: providerMessage, at: new Date(Date.now() - 2 * 60 * 1000).toISOString(), stage: "drawing", page: 7 },
-              }
-            : {}),
+          ...lane,
+          // what the job runner notes of every run now: the page says how long it took, and when page 1 was ready
+          ...(whose ? { active_seconds: 21 * 60, timings: { generate_started_at: minutes(22), drawing_started_at: minutes(19), first_page_at: minutes(17), page_1_at: minutes(17) } } : {}),
+          ...(stop ? { status: "failed", error: stop.error, coverage: {}, pages_failed: 0, finished_at: minutes(1), provider_stop: stop.provider_stop } : {}),
         },
         artifacts: artifacts.map((a) => ({ ...structuredClone(a), _id: a.kind === "plan" ? planId2 : understandingId2, edition_id: editionId })),
         pages: pageDocs.map((p) => ({
@@ -805,15 +884,91 @@ function main() {
           _id: oid(`page:${tag}:${p.page_number}`),
           edition_id: editionId,
           // a stopped run: the pages that were not drawn were never tried
-          ...(stopped && p.status !== "accepted" ? { status: "pending", attempts: 0, error: null, receipts: [] } : {}),
+          ...(stop && p.status !== "accepted" ? { status: "pending", attempts: 0, error: null, receipts: [] } : {}),
         })),
       };
+  };
+  const visitorBooks = withVisitorBooks
+    ? [
+        copyOfTheRun("stopped-fixture-tales", stoppedBookId, stoppedEditionId, STOPPED_TITLE, 20, "public", providerStopped),
+        copyOfTheRun("private-fixture-tales", privateBookId, privateEditionId, PRIVATE_TITLE, 25, "private", null),
+      ]
+    : [];
+
+  // Sample Writer's own books, in the states with free pages (see the head of this file).
+  const essayId = oid("book:writer-fixture-essay");
+  const essayEditionId = oid("edition:writer-fixture-essay:1");
+  const talesId = oid("book:writer-fixture-tales");
+  const talesEditionId = oid("edition:writer-fixture-tales:1");
+  const writerTales =
+    free === "free-out" || free === "free-out-mid" || free === "free-day"
+      ? [copyOfTheRun("writer-fixture-tales", talesId, talesEditionId, "Writer Fixture Tales", 40, "public", free === "free-out" ? null : freeStopped(free === "free-day" ? "FREE_DAY_CAP" : "FREE_PAGES_OUT"), WRITER_ID)]
+      : [];
+  const writerEssay = (() => {
+    if (!free || free === "free-out-mid") return null;
+    const book = bookDoc(essayId, civil, "civil-disobedience.pdf", 10);
+    const waits = { _id: oid("job:generate:writer-fixture-essay"), book_id: essayId, lane: "free", started_by: WRITER_ID, created_at: minutes(1) };
+    return {
+      book: { pdf_source: CIVIL_PDF, pdf_extra: "\n% fixture copy: writer-fixture-essay\n", ...book, doc: { ...book.doc, title: "Writer Fixture Essay", owner_id: WRITER_ID } },
+      parse: parseJob(essayId, civil, 10),
+      // the rows a press of Generate makes: nothing has begun
+      run:
+        free === "free-queued"
+          ? {
+              edition: { _id: essayEditionId, book_id: essayId, status: "queued", job_id: waits._id, policy, lane: waits.lane, started_by: WRITER_ID, created_at: waits.created_at, updated_at: waits.created_at },
+              job: { ...waits, kind: "generate", edition_id: essayEditionId, status: "queued", stage: "queued", message: "Queued", events: [] },
+            }
+          : null,
     };
-    return [
-      one("stopped-fixture-tales", stoppedBookId, stoppedEditionId, STOPPED_TITLE, 20, true),
-      one("private-fixture-tales", privateBookId, privateEditionId, PRIVATE_TITLE, 25, false),
-    ];
   })();
+
+  // The manga of the state "feed" (FEED): a few pages of a saved run each, as a finished run of their own.
+  const parsedRuns = feed ? { "andersen-18": JSON.parse(python(["parse", ANDERSEN_PDF])) as Parsed, "happy-prince-two-tales": JSON.parse(python(["parse", TWO_TALES_PDF])) as Parsed } : null;
+  const feedBooks = !parsedRuns
+    ? []
+    : FEED.map(({ title, maker, run, pages: [first, last], is }, i) => {
+        const read = (file: string) => JSON.parse(readFileSync(path.join(REPO, "scripts/fixtures/replays", run, file), "utf8"));
+        const [whole, wholePlan] = [read("understanding.json"), read("plan.json")];
+        const tag = `feed:${title}`;
+        const [bookId, editionId2, jobId] = [oid(`book:${tag}`), oid(`edition:${tag}`), oid(`job:generate:${tag}`)];
+        const ago = 90 + i * 100; // its first page came then
+        const planned = (wholePlan.pages as PlannedPage[]).filter((p) => first <= p.page_number && p.page_number <= last).map((p) => ({ ...p, page_number: p.page_number - first + 1 }));
+        const claims = planned.flatMap((p) => p.claims);
+        const book = { ...whole, title, sections: whole.sections.filter((s: { id: string }) => planned.some((p) => p.section_id === s.id)), claims: whole.claims.filter((c: { id: string }) => claims.includes(c.id)) };
+        const artifact = (kind: string, content: object) => ({ ...structuredClone(artifacts.find((a) => a.kind === kind)!), _id: oid(`artifact:${kind}:${tag}`), edition_id: editionId2, content, content_hash: sha(content) });
+        const [bookFacts, itsPlan] = [artifact("understanding", book), artifact("plan", { ...wholePlan, pages: planned, omitted: [], page_budget: { min: 1, max: planned.length, chosen: planned.length } })];
+        const row = bookDoc(bookId, parsedRuns[run], run === "andersen-18" ? "andersen-four-tales.pdf" : BOOK_FILES.twoTales, ago + 30);
+        const said = `${planned.length} of ${planned.length} pages accepted`;
+        const lane = maker === OWNER_ID ? "owner" : "free";
+        const ended = { status: "complete", finished_at: minutes(ago - 10), updated_at: minutes(ago - 10) };
+        return {
+          pdf_source: run === "andersen-18" ? ANDERSEN_PDF : TWO_TALES_PDF,
+          pdf_extra: `\n% fixture copy: ${tag}\n`,
+          doc: { ...row.doc, title, author: RUNS[run], owner_id: maker, visibility: is === "private" ? "private" : "public", ...(is === "hidden" ? { hidden_at: minutes(60) } : {}) },
+          source: row.source,
+          job: parseJob(bookId, parsedRuns[run], ago + 30),
+          generateJob: {
+            ...structuredClone(generateJob), _id: jobId, book_id: bookId, edition_id: editionId2, lane, started_by: maker, status: "succeeded", stage: "succeeded", done: planned.length, total: planned.length,
+            message: said, error: null, events: [{ at: minutes(ago - 10), stage: "succeeded", message: said }], created_at: minutes(ago + 5), started_at: minutes(ago + 5), finished_at: minutes(ago - 10),
+          },
+          edition: {
+            ...structuredClone(edition), _id: editionId2, book_id: bookId, job_id: jobId, lane, started_by: maker, ...ended, understanding_id: bookFacts._id, plan_id: itsPlan._id, page_total: planned.length, pages_accepted: planned.length,
+            pages_failed: 0, created_at: minutes(ago + 5),
+            coverage: { claims_total: book.claims.length, conveyed: [...new Set(claims)].sort(), lost_to_failed_pages: [], omitted_by_plan: [], not_planned: [], required_not_planned: [], core_not_conveyed: [], sections_without_claims: [] },
+          },
+          artifacts: [bookFacts, itsPlan],
+          pages: planned.map((page, at) => {
+            const spec = { ...(read(`judge/page-${String(first + at).padStart(2, "0")}.json`).spec as MangaPageSpec), page_number: page.page_number };
+            const drawn = renderPage(spec, whole, { planned: page });
+            return {
+              ...structuredClone(drawnPageDocs[0]), _id: oid(`page:${tag}:${page.page_number}`), edition_id: editionId2, page_number: page.page_number, section_id: page.section_id, beat: page.beat, claims: page.claims, units: page.units, attempts: 1,
+              spec, svg: drawn.svg, svg_hash: drawn.svg_hash, renderer_version: drawn.renderer_version, panels: drawn.panels, texts: drawn.texts, warnings: drawn.issues.filter((x) => x.severity === "warning"),
+              created_at: minutes(ago + 3), updated_at: minutes(ago - at),
+            };
+          }),
+        };
+      });
+  const copies = [...feedBooks, ...visitorBooks, ...writerTales];
 
   const payload = {
     storage_dir: path.resolve(storage),
@@ -821,15 +976,23 @@ function main() {
       // the shelf lists newest first: the scan was added last
       ...(withReading ? [readingBook] : []),
       ...(withUnreadable ? [scanBook] : []),
-      ...(visitorBooks ?? []).map(({ pdf_source, pdf_extra, doc, source }) => ({ pdf_source, pdf_extra, doc, source })),
+      ...(writerEssay ? [writerEssay.book] : []),
+      ...copies.map(({ pdf_source, pdf_extra, doc, source }) => ({ pdf_source, pdf_extra, doc, source })),
       // the shelf lists newest first: Civil Disobedience was added after
       { pdf_source: CIVIL_PDF, ...bookDoc(civilBookId, civil, "civil-disobedience.pdf", 30) },
       { pdf_source: HAPPY_PRINCE_PDF, ...bookDoc(princeBookId, prince, "happy-prince-and-other-tales.pdf", 60) },
     ],
-    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), ...(withReading ? [readingParseJob] : []), ...(visitorBooks ?? []).flatMap((v) => [v.job, v.generateJob]), generateJob],
-    editions: [edition, ...(visitorBooks ?? []).map((v) => v.edition)],
-    edition_artifacts: runFailed ? [] : [...artifacts, ...(visitorBooks ?? []).flatMap((v) => v.artifacts)],
-    edition_pages: [...pageDocs, ...(visitorBooks ?? []).flatMap((v) => v.pages)],
+    generation_jobs: [parseJob(princeBookId, prince, 60), parseJob(civilBookId, civil, 30), ...(withUnreadable ? [scanParseJob] : []), ...(withReading ? [readingParseJob] : []), ...copies.flatMap((v) => [v.job, v.generateJob]), ...(writerEssay ? [writerEssay.parse] : []), ...(writerEssay?.run ? [writerEssay.run.job] : []), generateJob],
+    editions: [edition, ...copies.map((v) => v.edition), ...(writerEssay?.run ? [writerEssay.run.edition] : [])],
+    edition_artifacts: runFailed ? [] : [...artifacts, ...copies.flatMap((v) => v.artifacts)],
+    edition_pages: [...pageDocs, ...copies.flatMap((v) => v.pages)],
+    people,
+    with_saves: withSaves,
+    // the first one is the newest save
+    ...(feed && !withSaves ? { saved: { member: feedBooks.filter((_, i) => FEED[i].saved).map((one) => one.doc._id) } } : {}),
+    // the start that the run in line used; and the money of a day that is used up (free_daily_usd, backend/app/settings.py)
+    started_today: free === "free-queued" ? ["writer"] : [],
+    spent_today: free === "free-day" ? { [talesEditionId]: 10 } : {},
   };
 
   const out = JSON.parse(python(["insert"], JSON.stringify(payload)));
@@ -838,9 +1001,10 @@ function main() {
     JSON.stringify(
       {
         ...out,
-        state,
+        state: asked,
         books: { happy_prince: princeBookId, civil_disobedience: civilBookId, ...(withUnreadable ? { jataka_tales_scan: scanBookId } : {}), ...(withReading ? { two_tales_reading: readingBookId } : {}), ...(withVisitorBooks ? { private_fixture_tales: privateBookId, stopped_fixture_tales: stoppedBookId } : {}) },
         edition: editionId,
+        ...(writerEssay || writerTales.length ? { writer: { ...(writerEssay ? { essay: essayId } : {}), ...(writerTales.length ? { tales: talesId, tales_edition: talesEditionId } : {}) } } : {}),
         ...(withVisitorBooks ? { visitor_editions: { private_fixture_tales: privateEditionId, stopped_fixture_tales: stoppedEditionId } } : {}),
         pages: pageDocs.map((p) => `${p.page_number}:${p.status}`).join(" "),
         unit_pages: unitReport,

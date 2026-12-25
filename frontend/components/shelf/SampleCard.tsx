@@ -5,11 +5,11 @@ import type { useSample } from "./useSample";
 import styles from "./shelf.module.css";
 
 /**
- * "Or read the sample first" on the empty shelf: a quiet link, shown only when the server has the sample. Until the feed
- * exists, the sample is the only manga a new visitor can read. A click installs it (no model call) and opens the reader.
+ * "Or read the sample first" on the empty shelf: a quiet link, shown only when the server has the sample. A click installs it
+ * (no model call) and opens the reader. Its room is there before and without it: the stand and the words around it stay where they are.
  */
 export function SampleCard({ sample }: { sample: ReturnType<typeof useSample> }) {
-  if (!sample.live || sample.mode === "none") return null;
+  if (!sample.live || sample.mode === "none") return <div aria-hidden="true" className={styles.sample} data-reserve="sample" />;
   const href = sample.hrefFor();
   return (
     <div className={styles.sample}>

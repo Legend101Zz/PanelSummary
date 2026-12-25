@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import type { CSSProperties } from "react";
+import type { CSSProperties, FocusEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useFirstPage } from "@/components/CoverArt";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { useMedia } from "@/lib/hooks";
-import { Badge, CheckIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
-import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineState, spineTitleFit, spineWidth, spineWord, type ShelfBook, type SpineState } from "./spine";
+import { Badge, BookmarkIcon, CheckIcon, ClockIcon, CloseIcon, LockIcon, NotDrawnIcon, PauseIcon, PencilIcon, UploadIcon, cx } from "@/components/ui";
+import { authorLine, surname, finishedShort, inkedFraction, pageOneKey, pageOneWanted, spineColour, spineLabel, spineLettering, spineState, spineWidth, spineWord, waitsInLine, type ShelfBook, type SpineState } from "./spine";
 import styles from "./volume.module.css";
 
 // the author helpers live in spine.ts (spineLabel needs them, and spine.ts cannot import this file); the pages import them from here
@@ -15,7 +16,7 @@ export { authorLine, surname };
 /** The roving-stop id of the Add a book slot (book ids are 24 hex characters, so it never clashes). */
 export const ADD_STOP = "add";
 
-const TIP_ICON = { finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
+const TIP_ICON = { saved: BookmarkIcon, finished: CheckIcon, drawing: PencilIcon, stopped: PauseIcon, unreadable: CloseIcon, "not-drawn": NotDrawnIcon } as const;
 
 const whole = (n: number | undefined) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
 
@@ -27,6 +28,10 @@ function footOf(book: ShelfBook, state: SpineState): { count: number; word: stri
   // finished with pages missing: the drawn count of the planned total, like a drawing or stopped spine
   if (finishedShort(book)) return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
   switch (state) {
+    case "saved":
+      // what there is to read: all of it, or so many of the planned total
+      if (whole(e?.pages_accepted) < whole(e?.page_total)) return { count: whole(e?.pages_accepted), word: `of ${whole(e?.page_total)}` };
+    // falls through
     case "finished": {
       const total = whole(e?.page_total);
       return { count: total, word: total === 1 ? "page" : "pages" };
@@ -43,9 +48,9 @@ function footOf(book: ShelfBook, state: SpineState): { count: number; word: stri
   }
 }
 
-/** The spine's colour family: a finished or stopped book has its own colour, a drawing one is paper, a book not drawn yet is white. */
+/** The spine's colour family: a saved, finished or stopped book has its own colour, a drawing one is paper, a book not drawn yet is white. */
 function paletteOf(book: ShelfBook, state: SpineState): string {
-  if (state === "finished" || state === "stopped") return spineColour(book.id);
+  if (state === "saved" || state === "finished" || state === "stopped") return spineColour(book.id);
   if (state === "drawing") return "paper";
   if (state === "not-drawn") return "blank";
   return "torn";
@@ -66,26 +71,61 @@ function usePageOneUrl(svg: string | null): string | null {
   return url;
 }
 
+/** The lift of a pointed-at or focused volume, which starts after the tip is measured: up 12 px, and its tilt moves the tip about 14 px left. */
+const LIFT_UP = 12;
+const LIFT_LEFT = 14;
+
+type Sides = { left: number; right: number };
+
 /**
- * Keeps the tip word inside the stand: a tip is wider than a thin spine, so over the first or last volume of a line it
- * would hang past the stand's edge (and off a phone screen). Measured when the volume is pointed at or focused.
+ * How far (px) the tip moves sideways from where it stands, centred over its spine. It stays inside the stand, clear of the border
+ * and the upright. Where it would cross the lamp it goes beside it instead, to the side its spine is on (the other one when
+ * that side has no room).
+ */
+export function tipShift(tip: Sides & { top: number }, stand: Sides, lamp: (Sides & { bottom: number }) | null, spineCentre: number): number {
+  const min = stand.left + 34; // on the left also the lift's tilt
+  const max = stand.right - 20;
+  const inside = tip.left < min ? min - tip.left : tip.right > max ? max - tip.right : 0;
+  if (!lamp || tip.top - LIFT_UP >= lamp.bottom) return inside;
+  const before = lamp.left - 4 - tip.right;
+  const after = lamp.right + 4 + LIFT_LEFT - tip.left;
+  if (inside <= before || inside >= after) return inside;
+  const fitsBefore = tip.left + before >= min;
+  const fitsAfter = tip.right + after <= max;
+  const spineIsBefore = spineCentre <= (lamp.left + lamp.right) / 2 + 1; // a spine right under the lamp goes before it
+  if (fitsBefore && (spineIsBefore || !fitsAfter)) return before;
+  return fitsAfter ? after : inside;
+}
+
+/** A spine under the pointer is already lifted and was measured before the lift: measured again (a click focuses it), its tip would hop. */
+export const measuresOnFocus = (spine: Pick<Element, "matches">): boolean => !spine.matches(":hover");
+
+/**
+ * Keeps the tip word inside the stand and clear of the lamp (tipShift): a tip is wider than a thin spine, so over the first
+ * or last volume of a line it would hang past the stand's edge (and off a phone screen), and on the top line it would stand
+ * over the lamp. Measured when the volume is pointed at, or focused without the pointer (measuresOnFocus).
  */
 function useTipInside() {
   const tipRef = useRef<HTMLSpanElement>(null);
   const keepIn = useCallback(() => {
     const tip = tipRef.current;
     const stand = tip?.closest("[data-stand]");
-    if (!tip || !stand) return;
+    const spine = tip?.parentElement;
+    if (!tip || !stand || !spine) return;
     tip.style.removeProperty("--tip-shift");
-    const t = tip.getBoundingClientRect();
-    const s = stand.getBoundingClientRect();
-    // clear the border and the upright (18 px); on the left also the tilt of the lift, which moves the tip about 14 px left
-    const left = s.left + 34;
-    const right = s.right - 20;
-    const shift = t.left < left ? left - t.left : t.right > right ? right - t.right : 0;
+    const lamp = stand.querySelector("[data-lamp]")?.getBoundingClientRect() ?? null;
+    // where the spine stands in the row, not where the lift has tilted it to, so hover and focus agree
+    const spineCentre = (spine.offsetParent?.getBoundingClientRect().left ?? 0) + spine.offsetLeft + spine.offsetWidth / 2;
+    const shift = tipShift(tip.getBoundingClientRect(), stand.getBoundingClientRect(), lamp, spineCentre);
     if (shift) tip.style.setProperty("--tip-shift", `${Math.round(shift)}px`);
   }, []);
-  return { tipRef, keepIn };
+  const keepInOnFocus = useCallback(
+    (e: FocusEvent<Element>) => {
+      if (measuresOnFocus(e.currentTarget)) keepIn();
+    },
+    [keepIn],
+  );
+  return { tipRef, keepIn, keepInOnFocus };
 }
 
 /**
@@ -127,7 +167,7 @@ export interface VolumeProps {
 /**
  * One book standing on the shelf (design notes shell-and-shelf.md B4). A button named by spineLabel(); the spine shows its state:
  * finished (its own colour), drawing (paper inked from the bottom, FWOOSH), stopped (the ribbon), couldn't read (torn, "?!"),
- * not drawn (white, dashed, pencil grey). Hover and focus lift it and show the tip word. Width follows the page count; the phone
+ * not drawn (white, dashed, pencil grey), saved from the feed (its own colour, with a bookmark, and the maker's name where there is room). Hover and focus lift it and show the tip word. Width follows the page count; the phone
  * width comes from CSS (--w-phone), so nothing jumps on load.
  */
 export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
@@ -138,14 +178,15 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
   const pageOne = usePageOneUrl(svg);
   const palette = paletteOf(book, state);
   const foot = footOf(book, state);
-  const author = surname(book.author ?? "");
   // the phone's spine is narrower and its type smaller (the CSS breakpoint of volume.module.css); the title is fitted to what it has
   const phone = useMedia("(max-width: 820px)");
   // a thin spine sets it a little smaller (never under 14 px) before it cuts it. The size goes in a custom property that the stylesheet
   // reads from 821 px up only: a phone's first paint (before useMedia has answered) is the phone's own 14 px
-  const title = spineTitleFit(book, phone, !!author);
-  const Tip = TIP_ICON[state];
-  const { tipRef, keepIn } = useTipInside();
+  const { title, author, maker } = spineLettering(book, phone);
+  // it waits for its turn: the tip says so, and nothing says that it is being drawn
+  const waits = waitsInLine(book);
+  const Tip = waits ? ClockIcon : TIP_ICON[state];
+  const { tipRef, keepIn, keepInOnFocus } = useTipInside();
   const style = {
     "--w": `${spineWidth(book, false)}px`,
     "--w-phone": `${spineWidth(book, true)}px`,
@@ -167,12 +208,12 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
       style={style}
       onClick={(e) => onPick(book, e.currentTarget)}
       onPointerEnter={keepIn}
-      onFocus={keepIn}
+      onFocus={keepInOnFocus}
     >
       <span ref={tipRef} className={styles.tip} aria-hidden="true">
         <Badge icon={<Tip size={16} />}>{spineWord(book)}</Badge>
       </span>
-      {state === "drawing" ? (
+      {state === "drawing" && !waits ? (
         <span aria-hidden="true" className={styles.fwoosh}>
           FWOOSH
         </span>
@@ -202,8 +243,8 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
           {state !== "not-drawn" ? (
             <span className={styles.pageBand}>{pageOne ? <img src={pageOne} alt="" /> : null}</span>
           ) : null}
-          <span className={cx(styles.titles, author && styles.withAuthor)}>
-            {/* the full title is in the button's name; the lettering shows what fits, in whole words */}
+          <span className={cx(styles.titles, author && styles.withAuthor, maker && styles.withHandle)}>
+            {/* the full title is in the button's name; the lettering shows what fits */}
             <span className={cx(styles.vt, styles.title)} data-part="title" style={{ "--title-size": `${title.size}px` } as CSSProperties}>
               {title.text}
             </span>
@@ -212,12 +253,18 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
                 {author}
               </span>
             ) : null}
+            {maker ? (
+              <span className={cx(styles.vt, styles.handle)} data-part="handle">
+                @{maker}
+              </span>
+            ) : null}
           </span>
           {foot ? (
             <span className={styles.foot}>
               {book.visibility === "private" ? <LockIcon size={14} className={styles.lock} aria-hidden="true" data-private="" /> : null}
               <span className={styles.count}>{foot.count}</span>
               <span className={styles.footWord}>{foot.word}</span>
+              {state === "saved" ? <BookmarkIcon size={16} /> : null}
             </span>
           ) : null}
         </span>
@@ -231,17 +278,18 @@ export function Volume({ book, onPick, tabIndex, out = false }: VolumeProps) {
  * last stop of the arrow keys. A link to /upload, not a volume (Enter follows it).
  */
 export function AddSlot({ tabIndex }: { tabIndex?: number }) {
-  const { tipRef, keepIn } = useTipInside();
+  const { tipRef, keepIn, keepInOnFocus } = useTipInside();
   return (
     <Link
       href="/upload"
+      prefetch={fetchAhead("/upload")}
       className={styles.vol}
       data-stop={ADD_STOP}
       tabIndex={tabIndex}
       aria-label="Add a book"
       style={{ "--w": "80px", "--w-phone": "60px" } as CSSProperties}
       onPointerEnter={keepIn}
-      onFocus={keepIn}
+      onFocus={keepInOnFocus}
     >
       <span ref={tipRef} className={styles.tip} aria-hidden="true">
         <Badge icon={<UploadIcon size={16} />}>Add a book</Badge>

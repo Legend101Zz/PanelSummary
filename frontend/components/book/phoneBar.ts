@@ -4,7 +4,7 @@ import type { HeroState } from "./Volume";
  * What the phone's bottom bar holds (design B, carried note 3):
  * - "generate": while choosing what to draw, the live total and the ONE Generate button (paid);
  * - "review": while the plan waits for its review, one line and "Draw the pages" (paid);
- * - "before-page-1": a run is going and page 1 is not drawn: one line and a turned-off button, nothing a tap can start;
+ * - "before-page-1": a run is going (or waits in line) and page 1 is not drawn: one line and a turned-off button, nothing a tap can start;
  * - "run": a run is going and page 1 can be read: the read button and Stop;
  * - "read": the run has ended and there is something to read: one line and the read button only;
  * - "none": no bar.
@@ -34,7 +34,7 @@ export interface PhoneBar {
 }
 
 /** The states the run panel shows (the page's RunState). */
-const RUN_STATES: ReadonlySet<HeroState> = new Set<HeroState>(["drawing", "ready1", "stopped", "partial", "finished", "run-failed"]);
+const RUN_STATES: ReadonlySet<HeroState> = new Set<HeroState>(["queued", "drawing", "ready1", "stopped", "partial", "finished", "run-failed"]);
 /** The states with a Generate manga button: before a run, the chooser, and a PDF still being read (where it is off). */
 const GENERATE_STATES: ReadonlySet<HeroState> = new Set<HeroState>(["before", "choose", "reading"]);
 

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { adaptationPlanGoal } from "../src/goals/adaptation-plan.js";
 import { ReplayHandler, type ReplayRequest } from "../src/replay/handler.js";
 import { jitterSeconds, OptionError, parseDelays, parseOptions, parsePageList, parseProviderStop, parseRange } from "../src/replay/options.js";
 import { describeMismatch, loadPackage, matchBook } from "../src/replay/package.js";
@@ -147,6 +148,52 @@ describe("request to response", () => {
     expect(result.page_budget).toEqual(pkg.plan.page_budget);
   });
 
+  type CutPlan = { pages: { page_number: number; claims: string[] }[]; omitted: { claim: string; reason: string }[] };
+  const planFor = async (pages?: unknown) => {
+    const input = { book: bookOf(pkg), understanding: pkg.understanding, ...(pages === undefined ? {} : { pages }) };
+    const out = await new ReplayHandler(pkg, options()).execute({ goal_type: "ADAPTATION_PLAN", run_id: "ed-plan-a1", input }, signal);
+    if (out.state !== "SUCCEEDED") throw new Error(out.error.message);
+    return { input, ...(out.result as { plan: CutPlan; page_budget: unknown }) };
+  };
+
+  it("ADAPTATION_PLAN cut to the pages that are left keeps the first ones and says why the other claims are out", async () => {
+    const given = { min: 3, max: 3, target: 3 };
+    const { plan, page_budget } = await planFor(given);
+    expect(plan.pages).toEqual(pkg.plan.pages.slice(0, 3));
+    expect(page_budget).toEqual(given);
+    const saved = pkg.plan as unknown as CutPlan;
+    const kept = new Set(plan.pages.flatMap((page) => page.claims));
+    const cut = saved.pages.slice(3).flatMap((page) => page.claims).filter((claim) => !kept.has(claim));
+    const before = saved.omitted ?? [];
+    expect(plan.omitted.slice(0, before.length)).toEqual(before);
+    expect(new Set(plan.omitted.map((entry) => entry.claim))).toEqual(new Set([...before.map((entry) => entry.claim), ...cut]));
+    expect(plan.omitted).toHaveLength(new Set(plan.omitted.map((entry) => entry.claim)).size); // each one once
+    expect(plan.omitted.every((entry) => entry.reason.length > 0)).toBe(true);
+    expect(pkg.plan.pages).toHaveLength(22); // the saved run itself is not changed
+  });
+
+  it("ADAPTATION_PLAN is the saved one when no pages are given, or enough", async () => {
+    const usual = await planFor();
+    const { page_budget, ...saved } = pkg.plan;
+    expect(usual.plan).toEqual(saved);
+    for (const pages of [{ min: 9, max: 22, target: 22 }, { min: 9, max: 40, target: 40 }, {}, null]) {
+      const same = await planFor(pages);
+      expect(same.plan).toEqual(saved);
+      expect(same.page_budget).toEqual(page_budget);
+    }
+  });
+
+  it.each([1, 3, 10])("the plan goal itself accepts the saved plan cut to %i page(s)", async (left) => {
+    const { input, plan } = await planFor({ min: Math.min(9, left), max: left, target: left });
+    const prepared = await adaptationPlanGoal.prepare(adaptationPlanGoal.parseInput(input), { model: "x" as never, thinking: "off", vision: false });
+    const submit = (candidate: unknown) => prepared.tools[0].execute({ candidate_json: JSON.stringify(candidate) }, undefined as never);
+    expect((await submit(plan)).text).toMatch(/^ACCEPTED/);
+    // the check is real: with a page more, or with claims that nobody accounts for, it says no
+    const longer = await planFor({ min: 1, max: left + 1, target: left + 1 });
+    expect((await submit(longer.plan)).text).toMatch(/PAGE_COUNT_OUT_OF_RANGE/);
+    expect((await submit({ ...plan, omitted: [] })).text).not.toMatch(/^ACCEPTED/);
+  });
+
   it("MANGA_PAGE renders the saved spec now, with a consistent hash and a receipt marked replay", async () => {
     const out = await new ReplayHandler(pkg, options({ REPLAY_COSTS: "saved" })).execute(pageRequest(pkg, 1), signal);
     expect(out.state).toBe("SUCCEEDED");
@@ -216,7 +263,7 @@ describe("request to response", () => {
     if (first.state !== "SUCCEEDED") expect(first.error.code).toBe("NO_SUBMISSION");
     expect((await handler.execute(pageRequest(pkg, 7, "ed-page7-a1"), signal)).state).toBe("SUCCEEDED");
     expect((await handler.execute(pageRequest(pkg, 8, "ed-page8-a1"), signal)).state).toBe("SUCCEEDED");
-  });
+  }, 30_000); // it draws several pages: up to 5 s on a slow machine
 
   it("PROVIDER_STOP returns the shape of a real refusal once, then lets work continue", async () => {
     const handler = new ReplayHandler(pkg, options({ PROVIDER_STOP: "limit@page=5" }));

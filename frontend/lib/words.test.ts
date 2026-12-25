@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfLabel, standInDetail, usedWords } from "./words";
-import { detailText } from "./api";
+import { STAND_INS_NOTE, STAND_INS_TITLE, aboutHeading, kickerParts, madeByLine, notHereHint, readerEnd, settingsLede, shelfButton, shelfIntro, shelfLabel, standInDetail, usedWords } from "./words";
+import { detailText, type OwnKeyStop } from "./api";
 import { CONTINUE_CHOOSE, CONTINUE_CHOOSE_DONE, CONTINUE_CHOOSE_LEGEND, CONTINUE_LEAD, CONTINUE_TITLE, PARTS_NOTE, PARTS_TITLE, continueLabel, partLabel, partStatusWord } from "./words";
 import { DRAWING_AGAIN, DRAWING_STARTING, UNKNOWN_PAGE_REASON, stoppedLine, stoppedNote, bookFacts, failedStageLine, moneyRange, plainReason, readableReason, providerStopLines, scopeLabel, stageLine, readButton } from "./words";
-import { FALLBACK_LIMITS, limitItems, limitsSentence, limitsSettingsLine, notPdfText, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
+import { FALLBACK_LIMITS, freeBlockWords, limitItems, limitsSentence, limitsSettingsLine, notPdfText, ownKeyDrawing, readSummary, sampleLandingSentence, sampleRunFacts, tooLargeText, withNextStep } from "./words";
 
 describe("words", () => {
   it("maps a token limit to a plain sentence", () => {
@@ -294,6 +294,25 @@ describe("Add a book in the B look", () => {
     // a damaged file: the button already says "Choose another PDF"
     expect(w.uploadProblem({ fileName: "a.pdf", message: "The PDF could not be read. The file may be damaged.", next: "Choose another PDF.", failed: null }).todo).toBeNull();
   });
+  it("a PDF that the server could not read just now is not called damaged, on any screen: its sentence is shown as it is", async () => {
+    const w = await import("./words");
+    const now = "We could not read this PDF right now. Upload it again in a few minutes.";
+    expect(w.withNextStep(w.failedReason(now))).toBe(now); // the shelf, the book page and a visitor's page
+    const p = w.uploadProblem({ fileName: "a.pdf", message: w.withNextStep(now), next: null, failed: null }); // the upload page
+    expect(JSON.stringify(p)).not.toMatch(/damaged/i);
+    expect(p.what).toBe(now);
+  });
+  it("the upload errors that do not say whether the PDF was added, or that are about the person or a book that went", async () => {
+    const w = await import("./words");
+    const of = (about: "unsure" | "signed-out" | "gone" | "stranger", message = "", next: string | null = null) => w.uploadProblem({ fileName: "a.pdf", message, next, failed: null, about });
+    expect(w.UPLOAD_MAY_BE_THERE).toBe("Your PDF may have been added: look at your shelf.");
+    expect(of("unsure", "The server answered 502.", w.TRY_AGAIN_NEXT)).toEqual({ kind: "unsure", title: "We can’t tell if this PDF was added", what: "The server answered 502. Your PDF may have been added: look at your shelf.", todo: "Try again in a moment." });
+    expect(of("unsure").what).toBe("Your PDF may have been added: look at your shelf.");
+    expect(of("signed-out", "Sign in first.")).toEqual({ kind: "signed-out", title: "We couldn’t add this PDF", what: "Sign in first.", todo: null });
+    expect(of("gone")).toEqual({ kind: "gone", title: "This book was removed.", what: null, todo: null });
+    const stranger = of("stranger");
+    expect(`${stranger.title} ${stranger.what}`).toBe(w.REMOVE_BOOK.notYou);
+  });
 });
 
 describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
@@ -303,6 +322,7 @@ describe("the paid buttons' \"Press again\" lines (the press guard)", () => {
       generate: "Press again to generate the manga.",
       draw: "Press again to draw the pages.",
       resume: "Press again to resume drawing.",
+      keep: "Press again to keep drawing.",
       tryAgain: "Press again to try again.",
       retry: "Press again to retry the failed pages.",
       continueNext: "Press again to continue with the next section.",
@@ -339,9 +359,9 @@ describe("words for a hosted site", () => {
       expect(t).not.toMatch(/start\.sh|stop\.sh|MINIMAX_API_KEY|your computer|backend|MongoDB/);
     }
   });
-  it("the 404 line follows accounts: private or deleted manga exist only with them", async () => {
+  it("the 404 line follows accounts: private or removed manga exist only with them", async () => {
     const { notFoundLine } = await import("./words");
-    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or deleted.");
+    expect(notFoundLine({ accounts: true, feed: false, share: false })).toBe("The link may be old, or the manga was made private or removed.");
     expect(notFoundLine({ accounts: false, feed: false, share: true })).toBe("The link may be old, or the address may be mistyped.");
   });
   it("a manga that is not there or not for this person", async () => {
@@ -355,7 +375,14 @@ describe("words for a hosted site", () => {
     expect(ACCOUNT.ownerCantDelete).toBe("The owner account can't be deleted here.");
     expect(ACCOUNT.sampleCantDelete).toBe("This account holds the site's sample book, so it can't be deleted here.");
     expect(ACCOUNT.deleteTitle).toBe("Delete your account?");
-    expect(ACCOUNT.deleteBody).toBe("This deletes your account and the manga you made. You can't undo this.");
+    expect(ACCOUNT.deleteBody).toEqual([
+      "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
+      "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+      "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
+    ]);
+    expect(ACCOUNT.deleteUnclear).toBe("We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.");
+    expect(ACCOUNT.deleteSignedOut).toBe("You are signed out, so we could not tell whether your account was deleted. Sign in again: if your books are still there, it was not deleted. If you are asked to choose a handle, it was deleted, and this is a new account.");
+    expect(ACCOUNT.deleted).toBe("Your account was deleted.");
     expect(ACCOUNT.deleteField("sample")).toBe("Type @sample to confirm");
     expect(ACCOUNT.deleteCancel).toBe("Cancel");
     expect(ACCOUNT.deleteConfirm).toBe("Delete my account");
@@ -397,7 +424,7 @@ describe("readerEnd: the reader's dead ends say nothing of making to a visitor (
 });
 
 describe("words for people who cannot make manga", () => {
-  it("the shelf words are the maker's own only", () => {
+  it("a signed-in person has a shelf of their own, a guest reads on the shelf", () => {
     expect([shelfLabel(true), shelfLabel(false)]).toEqual(["My shelf", "Shelf"]);
     expect([shelfButton(true), shelfButton(false)]).toEqual(["Go to my shelf", "Go to the shelf"]);
     expect(notHereHint(false)).toBe("Check the link, or go to the shelf.");
@@ -426,7 +453,100 @@ describe("words for people who cannot make manga", () => {
   });
   it("Keep private says on or off once", async () => {
     const { KEEP_PRIVATE } = await import("./words");
-    expect(KEEP_PRIVATE.on).toBe("Private, only you see it");
-    expect(KEEP_PRIVATE.off).toBe("Public, anyone with the link can read it");
+    expect(KEEP_PRIVATE.on).toBe("Private, only you and the site owner can see it");
+    expect(KEEP_PRIVATE.onSiteOwner).toBe("Private, only you see it. It does not show in the feed.");
+    expect(KEEP_PRIVATE.off).toBe("Public, anyone can read it. Public manga show in the feed with your handle.");
+    expect(KEEP_PRIVATE.offMembersBook).toBe("Public, anyone can find it on this site and read it");
+    expect(KEEP_PRIVATE.offUndrawn).toBe("Public once its first page is drawn. Public manga show in the feed with your handle.");
+    expect(KEEP_PRIVATE.offUndrawnMembersBook).toBe("Public once its first page is drawn: then anyone can find it on this site and read it");
+  });
+});
+
+describe("removing one book", () => {
+  it("has its words letter for letter", async () => {
+    const { REMOVE_BOOK } = await import("./words");
+    expect(REMOVE_BOOK).toMatchObject({ button: "Remove this book…", title: "Remove this book?", confirm: "Remove it", cancel: "Cancel", busy: "Removing" });
+  });
+  it("is told on the Privacy page, in the part about deleting", async () => {
+    const { PRIVACY_SECTIONS } = await import("./words");
+    const section = PRIVACY_SECTIONS.find((s) => s.id === "delete")!;
+    const text = section.paragraphs.map((p) => p.join(""));
+    const read = text.findIndex((p) => p.startsWith("Books that MiniMax has read and made reading notes for stay"));
+    expect(text[read + 1]).toBe("You can also remove one book, from its page. The same happens to it: if MiniMax has read it and made reading notes for it, it stays with no owner; if not, it is deleted.");
+    expect(text[text.length - 1].startsWith("Backups made before that")).toBe(true);
+  });
+});
+
+describe("the stop of a free run never reads as a stop of MiniMax", () => {
+  const all = (code: string) => {
+    const l = providerStopLines({ code }, 3);
+    return [l.title, l.plain, l.what, l.next, l.detail].join(" ");
+  };
+  it.each([
+    ["FREE_PAGES_OUT", "Your free pages ran out"],
+    ["FREE_DAY_CAP", "Free pages were used up for the day"],
+    ["FREE_NOT_WORKING", "PanelSummary can't draw right now"],
+  ])("%s: %s", (code, title) => {
+    expect(providerStopLines({ code }).title).toBe(title);
+    expect(all(code)).not.toMatch(/MiniMax|key|credits|plan\b|spent/i);
+  });
+  it("a refusal of ours that the page does not know yet is not blamed on MiniMax either", () => {
+    expect(all("FREE_SOMETHING_NEW")).not.toMatch(/MiniMax/);
+  });
+});
+
+describe("freeBlockWords", () => {
+  const b = (code: string, message: string | null = null) => ({ code, message, times: null }) as Parameters<typeof freeBlockWords>[0];
+  it("the day's budget: `for now` when the pages come back on the reader's own today, else `for today`", () => {
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "today at 4:00 pm" })).toMatchObject({ title: "Free pages are used up for now.", more: ["They come back today at 4:00 pm."] });
+    expect(freeBlockWords(b("FREE_DAY_BUDGET"), { when: "tomorrow at 5:30 am" }).title).toBe("Free pages are used up for today.");
+    expect(freeBlockWords(b("FREE_DAY_BUDGET")).title).toBe("Free pages are used up for today.");
+  });
+  it("the limit that everyone shares: today's is not gone when it comes back on the reader's own today", () => {
+    const soft = (when: string | null, left: number | null = null) => freeBlockWords(b("FREE_DAY_BUDGET"), { when, left }).soft;
+    expect(soft("today at 4:00 pm")).toEqual(["We share a daily limit across everyone, and it is used up for now."]);
+    expect(soft("today at 4:00 pm", 6)).toEqual(["You still have 6 free pages. We share a daily limit across everyone, and it is used up for now."]);
+    for (const when of ["tomorrow at 5:30 am", null]) expect(soft(when)).toEqual(["We share a daily limit across everyone, and today's is gone."]);
+  });
+  it("a code that the page does not know has the server's sentence, or a general one", () => {
+    expect(freeBlockWords(b("FREE_LATER_RULE", "New free manga start again on Monday."))).toEqual({ title: "New free manga start again on Monday.", more: [], soft: [] });
+    for (const none of [null, "", "  "]) expect(freeBlockWords(b("FREE_LATER_RULE", none)).title).toBe("This manga can't be drawn right now.");
+  });
+});
+
+describe("the line under My shelf", () => {
+  it("counts both rows, and says what to do with a volume", () => {
+    expect(shelfIntro(5, 3)).toBe("5 volumes made by you. 3 saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(1, 1)).toBe("1 volume made by you. 1 saved from the feed. Pick one up to see what you can do with it.");
+  });
+  it("names only the row that has something: nobody is told of zero", () => {
+    expect(shelfIntro(5, 0)).toBe("5 volumes made by you. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 3)).toBe("3 volumes saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 1)).toBe("1 volume saved from the feed. Pick one up to see what you can do with it.");
+    expect(shelfIntro(0, 0)).toBe("");
+  });
+});
+
+describe("a manga on the person's own key", () => {
+  const w = ownKeyDrawing("MiniMax", "MiniMax M3.1 Flash");
+  it("says who pays, what it costs and what it takes of the connection", () => {
+    expect(w.estimate.title).toBe("Draws with your own key (MiniMax M3.1 Flash).");
+    expect(w.estimate.bills({ low: 0.44, high: 1.23 })).toBe("Your provider bills you about $0.44 to $1.23.");
+    expect(w.estimate.bills({ low: 0.02, high: 0.02 })).toBe("Your provider bills you about $0.02.");
+    expect(w.estimate.data(12)).toBe("Drawing uses about 12 MB of your internet connection.");
+    expect(w.who).toBe("My own key, MiniMax M3.1 Flash");
+  });
+
+  it("names each stop, what stays and what to do", () => {
+    const said = (code: OwnKeyStop, drawn: number) => Object.values(w.stopped(code, drawn, 18));
+    expect(said("OWN_KEY_AWAY", 7)).toEqual(["Paused while you were away.", "7 of 18 pages are drawn.", "Keep drawing"]);
+    expect(w.stopped("OWN_KEY_AWAY", 0, 0).next).toBe("");
+    expect(said("OWN_KEY_WRONG", 7)).toEqual(["MiniMax said your key is wrong.", "The pages drawn so far stay.", "Check my key"]);
+    expect(said("OWN_KEY_NO_CREDIT", 7)).toEqual(["Your MiniMax account has no credit left.", "Add credit at MiniMax, then keep drawing.", "Keep drawing"]);
+    expect(said("OWN_KEY_LIMIT", 7)).toEqual(["Your MiniMax key reached its limit.", "The pages drawn so far stay. Try again later.", "Keep drawing"]);
+    expect(said("OWN_KEY_UNAVAILABLE", 7)).toEqual(["MiniMax did not answer.", "The pages drawn so far stay.", "Keep drawing"]);
+    expect(said("OWN_KEY_BAD_ANSWER", 7)[0]).toBe("The answers from MiniMax could not be used.");
+    expect(said("OWN_KEY_CLOSED", 7)[1]).toBe("The pages drawn so far stay. Try again later.");
+    for (const code of ["OWN_KEY_WRONG", "OWN_KEY_LIMIT", "OWN_KEY_UNAVAILABLE", "OWN_KEY_CLOSED"] as const) expect(said(code, 0)[1]).not.toMatch(/stay/);
   });
 });

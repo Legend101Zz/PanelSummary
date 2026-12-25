@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { READER_MODE_PREF, readReviewPlan, writeReviewPlan } from "@/lib/prefs";
+import { signOut } from "@/lib/api";
+import { PENDING_SAVE_KEY, PENDING_SAVE_MS, leaveSave } from "@/lib/pendingSave";
+import { READER_MODE_PREF, drawWith, readReviewPlan, setDrawWith, writeReviewPlan } from "@/lib/prefs";
+import { markKeyStayed, takeKeyStayed } from "@/lib/keyStayed";
 import { THEME_KEY } from "@/lib/theme";
 import { readPreference, savePreference } from "@/lib/position";
 
@@ -36,8 +39,64 @@ describe("the keys Settings writes", () => {
     expect(readReviewPlan()).toBe(false);
   });
 
+  it("whose key draws is stored as ps-draw-with: ours or own, and nothing else. Anything else in it counts as ours", () => {
+    const data = fakeStorage();
+    expect(drawWith()).toBe("ours");
+    setDrawWith("own");
+    expect([...data]).toEqual([["ps-draw-with", "own"]]);
+    expect(drawWith()).toBe("own");
+    setDrawWith("ours");
+    expect([...data]).toEqual([["ps-draw-with", "ours"]]);
+    data.set("ps-draw-with", "yours");
+    expect(drawWith()).toBe("ours");
+  });
+
+  it("whose key draws lasts for the page only where storage is blocked, and says ours", () => {
+    vi.stubGlobal("window", { get localStorage() { throw new Error("blocked"); } });
+    expect(() => setDrawWith("own")).not.toThrow();
+    expect(drawWith()).toBe("ours");
+  });
+
+  it("the next person in this browser starts with ours: signing out takes the choice back, once the server has said yes", async () => {
+    const data = fakeStorage();
+    Object.assign(window, { setTimeout, clearTimeout });
+    setDrawWith("own");
+    vi.stubGlobal("fetch", async () => new Response("{}", { status: 500 }));
+    await expect(signOut()).rejects.toBeTruthy();
+    expect(drawWith()).toBe("own");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } }));
+    await signOut();
+    expect(data.get("ps-draw-with")).toBe("ours");
+  });
+
+  it("a key that could not be removed when its person left is noted as ps-key-stayed: 1, for this tab only, until the next page has said it", () => {
+    const local = fakeStorage();
+    const session = new Map<string, string>();
+    Object.assign(window, { sessionStorage: { getItem: (k: string) => session.get(k) ?? null, setItem: (k: string, v: string) => void session.set(k, v), removeItem: (k: string) => void session.delete(k) } });
+    expect(takeKeyStayed()).toBe(false);
+    markKeyStayed();
+    expect([...session]).toEqual([["ps-key-stayed", "1"]]);
+    expect(takeKeyStayed()).toBe(true);
+    expect(takeKeyStayed()).toBe(false);
+    expect([session.size, local.size]).toEqual([0, 0]);
+  });
+
   it("the theme is stored as ps-theme", () => {
     expect(THEME_KEY).toBe("ps-theme");
+  });
+});
+
+describe("what is kept while a person signs in to save", () => {
+  it("is one book id, a time and the random mark of that one sign-in, in session storage as ps:pending-save, for ten minutes at most", () => {
+    const [tab, device] = [new Map<string, string>(), new Map<string, string>()];
+    const storage = (data: Map<string, string>) => ({ setItem: (k: string, v: string) => void data.set(k, v) });
+    vi.stubGlobal("sessionStorage", storage(tab));
+    vi.stubGlobal("localStorage", storage(device));
+    leaveSave("1299c0bd0f84fc7722eeb820", "back=save0a1b2c3d", 1_800_000_000_000);
+    expect(PENDING_SAVE_KEY).toBe("ps:pending-save");
+    expect([...tab]).toEqual([["ps:pending-save", '{"book":"1299c0bd0f84fc7722eeb820","at":1800000000000,"mark":"back=save0a1b2c3d"}']]);
+    expect([...device]).toEqual([]);
+    expect(PENDING_SAVE_MS).toBe(10 * 60 * 1000);
   });
 });
 

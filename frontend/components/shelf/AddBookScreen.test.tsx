@@ -1,11 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { Job, LibraryBook } from "@/lib/api";
+import { ApiError, type FreeState, type Job, type LibraryBook } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { FALLBACK_LIMITS, SIGN_IN, VISITOR, shelfButton } from "@/lib/words";
 import { AddBookScreen, AddBookView } from "./AddBookScreen";
 import { AlreadyText } from "./UploadPanel";
+import { uploadFailure } from "./uploadOutcome";
 import type { UploadFlow, UploadPhase } from "./useUploadFlow";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => undefined }) }));
@@ -21,34 +22,42 @@ const view = (phase: UploadPhase, offline = false) =>
 const error = (f: File | undefined, message: string, next: string | null, over: Partial<Extract<UploadPhase, { kind: "error" }>> = {}): UploadPhase => ({ kind: "error", file: f, message, next, offline: false, failed: null, retry: false, ...over });
 const job = (status: Job["status"]) => ({ id: "j", status, message: "" }) as unknown as Job;
 
-const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {}, ...over });
+const ME = (over: Partial<MeState>): MeState => ({ status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {}, ...over });
 const MEMBER = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member" as const, default_visibility: "private" as const, welcomed: true, handle_can_change_on: null };
 const screenFor = (me: MeState) => unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(AddBookScreen))));
 const OWNER_ME = ME({ user: { ...MEMBER, name: "Sample Owner", handle: "sample_owner", email: "owner@example.test", role: "owner" }, canMake: true });
 
 describe("/upload for a person who cannot make manga", () => {
-  it("a member gets MakeSoon: the title, the way back, and no upload control", () => {
+  it("a member gets MakeSoon: the title, the way to what there is to read, and no upload control", () => {
     const html = screenFor(ME({ user: MEMBER }));
-    expect(html).toContain(`>${VISITOR.soon}</h1>`);
-    expect(html).toMatch(new RegExp(`<a[^>]*href="/"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
+    expect(html).toContain(">Making new manga is closed right now.</h1>");
+    expect(html).toMatch(/<a[^>]*href="\/feed"[^>]*>(?:(?!<\/a>).)*Go to the feed/);
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
     expect(html).not.toContain("Add a book");
   });
 
   it("a guest where anyone may sign in gets the line under the sign-in dialog, a Sign in button and the way back, and no upload control", () => {
-    const html = screenFor(ME({ signup: "open" }));
+    const html = screenFor(ME({ signup: "open", making: "open" }));
     expect(html).toContain(`>${VISITOR.signInToMake}</h1>`);
     expect(html).toContain(SIGN_IN.railButton);
-    expect(html).toContain("Go to the shelf");
+    expect(html).toMatch(new RegExp(`<a[^>]*href="/shelf"[^>]*>(?:(?!</a>).)*${shelfButton(false)}`));
     expect(html).not.toContain("my shelf");
     expect(inputs(html)).toHaveLength(0);
     expect(html).not.toContain("Choose a PDF");
   });
 
-  it("a guest where only the owner may sign in is told that making opens soon", () => {
+  it("while making is closed a guest reads what a member reads, and is not asked to sign in for it", () => {
+    const guest = screenFor(ME({ signup: "open", making: "owner" }));
+    expect(guest).toBe(screenFor(ME({ user: MEMBER })));
+    expect(guest).toContain("Until it opens, read the public manga.");
+    expect(guest).not.toMatch(/Sign in/);
+  });
+
+  it("a guest where only the owner may sign in is told that making is closed (or, should it be open, that it opens soon)", () => {
     const html = screenFor(ME({ signup: "owner" }));
-    expect(html).toContain(`>${VISITOR.soon}</h1>`);
+    expect(html).toContain(">Making new manga is closed right now.</h1>");
+    expect(screenFor(ME({ signup: "owner", making: "open" }))).toContain(`>${VISITOR.soon}</h1>`);
     expect(inputs(html)).toHaveLength(0);
   });
 
@@ -98,7 +107,7 @@ describe("Add a book, the first view (/upload)", () => {
   });
 
   it("the phone's back link is named for where it goes", () => {
-    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/"|<a[^>]*href="\/"[^>]*aria-label="Back to My shelf"/);
+    expect(html).toMatch(/<a[^>]*aria-label="Back to My shelf"[^>]*href="\/shelf"|<a[^>]*href="\/shelf"[^>]*aria-label="Back to My shelf"/);
   });
   it("shows the title in the page heading and the lede of the frame", () => {
     expect(html).toContain(">Add a book</h1>");
@@ -246,5 +255,134 @@ describe("the book that is already on the shelf", () => {
     expect(html.match(/<p/g)).toHaveLength(1);
     expect(html).not.toContain("unknown");
     expect(text(null)).toContain("Your book");
+  });
+});
+
+describe("Add a book, when nobody can say whether the PDF was added, or it is not theirs to add", () => {
+  const f = file("a-test.pdf", 2);
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+  const orange = (html: string) => html.match(/data-main-action/g)?.length;
+
+  it("a lost answer: the offline band says that the PDF may have been added, the zone is ready for another try", () => {
+    const html = view(error(f, "Can't reach PanelSummary. Try again in a minute.", null, { offline: true, retry: true, about: "unsure" }), true);
+    const band = html.match(/<div[^>]*role="alert"[^>]*>[\s\S]*?<\/div>/)?.[0].replace(/<[^>]+>/g, "");
+    expect(band).toBe("Can't reach PanelSummary. Try again in a minute. Your PDF may have been added: look at your shelf.");
+    expect(inputs(html)).toHaveLength(1);
+    // the server that could not be reached with nothing on its way says only that
+    expect(view({ kind: "idle" }, true)).not.toContain("may have been added");
+  });
+  it("a 5xx: the error in the zone says so, and no sentence says that it was not added", () => {
+    const html = view(error(f, "The server answered 500.", "Try again in a moment.", { retry: true, about: "unsure" }));
+    expect(html).toContain("The server answered 500. Your PDF may have been added: look at your shelf.");
+    expect(html).not.toContain("couldn’t add");
+    expect(buttons(html)).toEqual(["Try again"]);
+    expect(orange(html)).toBe(1);
+  });
+  it("a 401: Sign in first, with the Sign in button as the main action", () => {
+    const html = view(error(f, "Sign in first.", null, { about: "signed-out" }));
+    expect(html).toContain("Sign in first.");
+    expect(buttons(html)).toEqual(["Sign in"]);
+    expect(orange(html)).toBe(1);
+    expect(inputs(html)).toHaveLength(1);
+  });
+  it("the book was removed while it was read: that, and another PDF", () => {
+    const html = view(error(f, "", null, { about: "gone" }));
+    expect(html).toMatch(/<h2[^>]*>This book was removed\.<\/h2>/);
+    expect(html).not.toMatch(/<p[^>]*><\/p><p|errText"><\/p>/); // no empty line under it
+    expect(buttons(html)).toEqual([]);
+    expect(html).toContain("Choose another PDF");
+  });
+  it("another person is signed in now: nothing is said about the book, and there is a way back in", () => {
+    const html = view(error(f, "", null, { about: "stranger" }));
+    expect(html).toContain("You are signed out, or signed in with another account.");
+    expect(html).toContain("Sign in again and look at your shelf.");
+    expect(html).not.toContain("removed");
+    expect(buttons(html)).toEqual(["Sign in"]);
+  });
+});
+
+describe("Add a book for a member with free pages", () => {
+  const FREE: FreeState = { limit: 10, used: 4, left: 6, goes_on_left: 5, resets_at: "2026-12-23T00:00:00Z" };
+  const page = (over: { member?: boolean; free?: FreeState | null; startsPublic?: boolean }, phase: UploadPhase = { kind: "idle" }) =>
+    unescape(renderToStaticMarkup(createElement(AddBookView, { flow: flowOf(phase), limits: FALLBACK_LIMITS, offline: false, onRetry: () => undefined, ...over })));
+  const SENT = "Nothing of your PDF goes to MiniMax, an AI service, until you press Generate. Then it gets the text of your PDF and pictures of its drawn pages.";
+  const KEPT = "If you remove a book after MiniMax has made reading notes from it, we keep it without your account on it. Nobody can open it on the site.";
+  const OUT = "You used your 10 free pages, so a new book can't be drawn.";
+
+  it("before a PDF is chosen it says what is sent and what is kept, with the way to the Privacy page", () => {
+    const html = page({ member: true, free: FREE });
+    expect(html).toContain(SENT);
+    expect(html).toContain(KEPT);
+    expect(html).toMatch(/<a [^>]*href="\/privacy"[^>]*>(?:(?!<\/a>).)*Privacy/);
+    expect(html).not.toContain("so a new book can't be drawn");
+    // a member pays nothing: no cost is promised
+    expect(html).toContain("Pages and time, before anything is drawn.");
+    expect(html).not.toMatch(/\bcost\b/);
+  });
+  it("says that a new manga is public before a PDF is chosen, unless this person's new manga start private", () => {
+    const PUBLIC = 'New manga are public: once the first page is drawn, anyone can find them on this site. "Keep private" changes that.';
+    expect(page({ member: true, free: FREE })).toContain(PUBLIC);
+    const may = { canMake: true, making: "open" as const, free: FREE };
+    expect(screenFor(ME({ user: { ...MEMBER, default_visibility: "public" }, ...may }))).toContain(PUBLIC);
+    expect(screenFor(ME({ user: { ...MEMBER, default_visibility: "private" }, ...may }))).not.toContain(PUBLIC);
+    expect(page({})).not.toContain(PUBLIC);
+  });
+  it("no page left: that is said before the chooser, in place of the promise to draw it, and a book can still be added", () => {
+    const html = page({ member: true, free: { ...FREE, used: 10, left: 0 } });
+    expect(html).toContain(OUT);
+    expect(html.indexOf(OUT)).toBeLessThan(html.indexOf("Choose a PDF"));
+    expect(html).not.toContain("we draw it as a black-and-white manga");
+    expect(html).not.toContain("You check the estimate");
+    expect(inputs(html)).toHaveLength(1);
+    expect(html).toContain("Choose a PDF");
+    expect(html).toContain(SENT);
+  });
+  it("while the numbers are not known nothing of it shows", () => {
+    for (const free of [null, undefined]) {
+      const html = page({ member: true, free });
+      expect(html).not.toMatch(/free page/);
+      expect(html).toContain("Give us a PDF and we draw it as a black-and-white manga.");
+    }
+  });
+  it("the site owner's page has none of it", () => {
+    for (const html of [page({}), screenFor(OWNER_ME)]) {
+      expect(html).not.toContain(SENT);
+      expect(html).not.toContain("free page");
+      expect(html).toContain("Pages, time and cost, before anything is drawn.");
+    }
+  });
+  it("the page of a member who may make is that page; the numbers of a visit that began here are used at once", () => {
+    const me = ME({ user: MEMBER, canMake: true, making: "open", free: FREE });
+    const html = screenFor(me);
+    expect(html).toContain(SENT);
+    expect(inputs(html)).toHaveLength(1);
+  });
+});
+
+describe("Add a book, a refusal that is not about this PDF", () => {
+  const f = file("a-test.pdf", 2);
+  const refused = (status: number, message: string) => view(uploadFailure(f, new ApiError(message, status), { maxMb: 60, hints: false }));
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+
+  it("the day's limit, no room, making closed: the server's sentence, and nothing asks for another PDF", () => {
+    for (const [status, sentence] of [
+      [429, "You can add 5 books a day. Try again tomorrow."],
+      [429, "Your other PDF is still being added. Try again when that is done."],
+      [503, "PanelSummary has no room for new books right now. Try again later."],
+      [403, "Making manga is only open to the site owner right now."],
+    ] as const) {
+      const html = refused(status, sentence);
+      expect(html, sentence).toContain(`>${sentence}</p>`);
+      expect(html, sentence).not.toMatch(/another PDF|different PDF/i);
+      expect(html, sentence).not.toContain("What to do:"); // the sentence says it already
+      expect(inputs(html), sentence).toHaveLength(1);
+      expect(html.match(/data-main-action/g), sentence).toHaveLength(1);
+    }
+    expect(buttons(refused(429, "You can add 5 books a day. Try again tomorrow."))).toEqual([]);
+    expect(buttons(refused(429, "Your other PDF is still being added. Try again when that is done."))).toEqual(["Try again"]);
+  });
+  it("a refusal that is about this PDF still asks for another one", () => {
+    expect(refused(422, "The PDF has no extractable text.")).toContain("Choose another PDF");
+    expect(refused(400, "That file is not a PDF")).toContain("Choose another PDF");
   });
 });

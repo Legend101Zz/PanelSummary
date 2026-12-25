@@ -43,7 +43,7 @@ Each entry names the design board it comes from, where there is one. The boards 
 
 ### Button
 Board: `10-design-system/DS-components` (Button), `2-components/Comp-Parts`.
-- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
+- Props: `variant` (`primary` orange, `secondary` card, `quiet` underlined with no frame, `danger` = the secondary look), `size` (`lg` 56, `md` 48, `sm` 44), `children` (the visible label), `accessibleName`, `href` (renders a link that looks like the button), `prefetch={false}` (the page behind the link is not fetched before the press), `iconStart`, `iconEnd`, `loading`, `disabled`, `why`, `fullWidth`, and all normal button attributes.
 - States: default, pressed, focus, off, busy. No hover look.
 - Off: set `disabled` and `why` (the reason, in words, beside the button). An off button is `aria-disabled="true"`, not native `disabled`: it stays focusable (so a `Tooltip` works on it), it has no click handler and it is always `type="button"`. Dashed, soft ink, no shadow. An off button with `href` renders a button, not a link.
 - Busy: set `loading`. The button shows three still dots and the label. The label is a verb ("Starting"). Set `accessibleName` to "Generate manga: starting" so the hook name stays.
@@ -71,7 +71,7 @@ Board: DS-components (TextLink), `4-round-2a/Shell`.
 
 ### Notice
 Board: DS-components (Notice).
-- Props: `tone` (`needs`, `note`, `info`, `wait`), `title` (bold first line), `children` (what to do), `detail` (shown behind a "Technical detail" disclosure), `inCard`, `role`.
+- Props: `tone` (`needs`, `note`, `info`, `wait`), `title` (bold first line), `children` (what to do), `detail` (shown behind a "Technical detail" disclosure), `icon` (in place of the tone's own), `inCard`, `role`.
 - A 3 px ink box. `needs`: warning tint with the problem icon; use it for every error. `note`: the inverse ink note with a sky shadow. `info`: sky tint. `wait`: card with a clock. The icon and the bold first sentence carry the meaning.
 - Inside a card, use `inCard`: the notice runs edge to edge with square corners.
 
@@ -82,10 +82,18 @@ Board: DS-components (Notice).
 - `Checkbox` props: `label`, `extra` (small value at the right), and input attributes. A design B section row: a 28 px box, 52 px row, a dotted rule under it. Checked: ink box with a paper tick, sky tint, bold.
 - `Switch` props: `label` and input attributes. A real checkbox input with `role="switch"`. 72 x 44 track; on = sky with the ink knob on the right. The word On or Off shows beside it (hidden from assistive technology: the input says it).
 
+### RadioList
+- Props: `legend` (or `labelledBy`, the id of words that name the group already), `name`, `options` (`value`, `label`), `value` (null: nothing chosen), `onChange`.
+- Rows of 52 px, one under the other, each a real radio input: tap anywhere on the row, arrow keys work. For choices whose words are too long for a `SegmentedControl`. The chosen row has the sky tint and a shadow.
+
 ### SegmentedControl
 Board: Comp-Parts (Theme setting).
 - Props: `name`, `legend`, `options` (`value`, `label`, `disabledReason`), `value`, `onChange`.
 - Real radio inputs: arrow keys work. The chosen option is filled with ink and has a check. An option with `disabledReason` cannot be chosen and shows the reason as a second line.
+
+### ChoiceCard
+- Props: `name`, `value`, `checked`, `onChange`, `icon`, `title`, `children` (what the choice means).
+- One of two or three big choices ("Free pages" / "My own key"). A real radio input in a label: put the cards of one choice in one `fieldset` with a legend. The chosen one has a dot, a sky tint and a 5 px ink shadow.
 
 ### NumberField
 - Props: `label`, `hint`, `invalid`, `suffix`, and input attributes.
@@ -95,6 +103,9 @@ Board: Comp-Parts (Theme setting).
 Board: DS-components (StepList, Meter, ResultLine).
 - Props: `label`, `valueText` (always shown), `value` and `limit` (a limit meter), or `fraction` (a progress bar), `note`, `bare` (only the bar: the screen sets the label and the value itself; `valueText` is read as the bar's value text).
 - A 3 px ink outline; the fill is sky with ink stripes and an ink edge. Over a limit the bar turns peach (`--app-warn-bg`), the ink edge marks the limit and the excess is hatched. Say the value and the excess in words. A progress value is in Anton.
+
+### TickMeter
+- Props: `left`, `limit`. The free pages of an account: "Free pages: 6 of 10 left" over ten ticks, the pages left in ink and the used ones clear and dashed. One `role="img"` named "6 of 10 free pages left"; the words over it are hidden from assistive technology.
 
 ### Tooltip
 - Props: `text`, `children` (one control). Shows on hover and on keyboard focus. Escape hides it. The control gets `aria-describedby`. A tip badge: card, 2 px line, 3 px shadow, no arrow.

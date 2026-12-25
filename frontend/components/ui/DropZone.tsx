@@ -20,6 +20,8 @@ export interface DropZoneProps {
   /** The line under the title: "or" on a desktop, `phoneSubtitle` on a phone. */
   subtitle?: string;
   phoneSubtitle?: string;
+  /** A sentence in place of both titles, for a zone whose title would promise too much. The line under it is then `phoneSubtitle` at every width. */
+  sentence?: string;
   buttonLabel?: string;
   /** Buttons that come before the chooser in the error state (the orange "Try again"). The chooser then turns secondary. */
   errorActions?: ReactNode;
@@ -42,6 +44,7 @@ export function DropZone({
   phoneTitle = "Add a PDF",
   subtitle = "or",
   phoneSubtitle = "From your files. You can also drop one here.",
+  sentence,
   buttonLabel = "Choose a PDF",
   accept = "application/pdf,.pdf",
   className,
@@ -140,12 +143,16 @@ export function DropZone({
             <span className={styles.tile} aria-hidden="true">
               <FileIcon size={48} strokeWidth={2} className={styles.tileIcon} />
             </span>
-            <p className={styles.title}>
-              <span className={styles.wide}>{title}</span>
-              <span className={styles.narrow}>{phoneTitle}</span>
-            </p>
+            {sentence ? (
+              <p className={styles.sentence}>{sentence}</p>
+            ) : (
+              <p className={styles.title}>
+                <span className={styles.wide}>{title}</span>
+                <span className={styles.narrow}>{phoneTitle}</span>
+              </p>
+            )}
             <p className={styles.sub}>
-              <span className={styles.wide}>{subtitle}</span>
+              <span className={styles.wide}>{sentence ? phoneSubtitle : subtitle}</span>
               <span className={styles.narrow}>{phoneSubtitle}</span>
             </p>
             {chooser}
@@ -166,7 +173,7 @@ export function DropZoneRoom() {
  * The error layout of the zone (design B upload errors): a hatched warning tile, the "?!" lettering, a Dela title,
  * one sentence about the file and, when there is one, "What to do:". Pass it as the `error` of a DropZone.
  */
-export function DropZoneError({ title, what, todo }: { title: string; what: string; todo?: string | null }) {
+export function DropZoneError({ title, what, todo }: { title: string; what: string | null; todo?: string | null }) {
   return (
     <>
       <div className={styles.errHead}>
@@ -177,7 +184,7 @@ export function DropZoneError({ title, what, todo }: { title: string; what: stri
         <Sfx text="?!" size={38} className={styles.errNarrow} />
       </div>
       <h2 className={styles.errTitle}>{title}</h2>
-      <p className={styles.errText}>{what}</p>
+      {what ? <p className={styles.errText}>{what}</p> : null}
       {todo ? (
         <p className={styles.errText}>
           <b>What to do:</b> {todo}

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { BookDetail, EditionDetail, EditionStatus, PageStatus } from "@/lib/api";
-import { PARTS_WAIT_MS, bookGate, bookPageState, bookReady, partsReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
+import { ApiError, type BookDetail, type EditionDetail, type EditionStatus, type PageStatus } from "@/lib/api";
+import { PARTS_WAIT_MS, afterFailedLoad, bookGate, bookPageState, bookReady, partsReady, stateBadge, EDITIONS_STALL_MS, type BookPageState } from "./pageState";
 
-type Ed = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop">;
+type Ed = Pick<EditionDetail, "status" | "pages" | "page_total" | "provider_stop" | "lane" | "queue">;
 
 const page = (n: number, status: PageStatus) => ({ page_number: n, section_id: "s1", status, attempts: 1, beat: "", error: null });
 
@@ -22,6 +22,28 @@ describe("bookPageState", () => {
   it("no edition: before, or choose while the owner is choosing", () => {
     expect(bookPageState(parsed, null, idle)).toBe("before");
     expect(bookPageState(parsed, null, { choosing: true, firstPageJustArrived: false })).toBe("choose");
+  });
+
+  it("no edition and nothing to draw it with (no page left, or the day's budget used): out of ink, also while choosing", () => {
+    expect(bookPageState(parsed, null, { ...idle, ink: true })).toBe("ink");
+    expect(bookPageState(parsed, null, { ...idle, choosing: true, ink: true })).toBe("ink");
+    // a book that has a manga keeps the state of the manga; the panel says why it cannot go on
+    expect(bookPageState(parsed, ed("cancelled"), { ...idle, ink: true })).toBe("stopped");
+    expect(bookPageState({ status: "failed" }, null, { ...idle, ink: true })).toBe("unreadable");
+  });
+
+  it.each(["queued", "understanding", "planning", "drawing"] as const)("a free manga that waits in line is queued, whatever its status (%s: a run cut when making closed)", (s) => {
+    const queue = { ahead: 0, closed: s !== "queued" };
+    expect(bookPageState(parsed, ed(s, { lane: "free", queue }), idle)).toBe("queued");
+    expect(bookPageState(parsed, ed(s, { lane: "free", queue }), { ...idle, firstPageJustArrived: true })).toBe("queued");
+    // a run whose runner has died waits for the next one: it is in line, not at work
+    expect(bookPageState(parsed, ed(s, { lane: "free", queue: { ahead: 2, closed: false } }), idle)).toBe("queued");
+    expect(bookPageState(parsed, ed(s, { lane: "free", queue: null }), idle)).toBe("drawing");
+    // the site owner's own manga waits as it did
+    expect(bookPageState(parsed, ed(s, { lane: "owner", queue }), idle)).toBe("drawing");
+  });
+  it("a free manga that ended is not in line, whatever is left in the field", () => {
+    expect(bookPageState(parsed, ed("cancelled", { lane: "free", queue: { ahead: 0, closed: true } }), idle)).toBe("stopped");
   });
 
   it("a plan that waits for approval is review", () => {
@@ -78,6 +100,8 @@ describe("bookPageState", () => {
 
 describe("stateBadge", () => {
   const cases: [BookPageState, string, string][] = [
+    ["ink", "Not drawn yet", "plain"],
+    ["queued", "In line", "plain"],
     ["before", "Not drawn yet", "plain"],
     ["choose", "Not drawn yet", "plain"],
     ["review", "Not drawn yet", "plain"],
@@ -171,5 +195,19 @@ describe("partsReady: the parts of the book arrive with the page, but a request 
     expect(partsReady({ hasEdition: true, answered: false, waitedOut: true })).toBe(true);
     expect(PARTS_WAIT_MS).toBeGreaterThanOrEqual(2000);
     expect(PARTS_WAIT_MS).toBeLessThan(EDITIONS_STALL_MS);
+  });
+});
+
+describe("afterFailedLoad: what a failed read of the book means for the page", () => {
+  const GONE = { kind: "notfound", offline: false } as const;
+  it("a 404 is a book that is not there, also after it was loaded before (removed in another tab)", () => {
+    for (const before of [null, { kind: "error", offline: true } as const, GONE]) expect(afterFailedLoad(before, new ApiError("Book not found", 404))).toEqual(GONE);
+  });
+  it("anything else is a load that failed, and says whether the server was reached", () => {
+    expect(afterFailedLoad(null, new ApiError("Can't reach PanelSummary.", 0))).toEqual({ kind: "error", offline: true });
+    for (const e of [new ApiError("The server answered 500", 500), new ApiError("no", 403), new SyntaxError("<")]) expect(afterFailedLoad(null, e)).toEqual({ kind: "error", offline: false });
+  });
+  it("a book that is gone does not come back because a later read failed", () => {
+    for (const e of [new ApiError("Can't reach PanelSummary.", 0), new ApiError("The server answered 500", 500)]) expect(afterFailedLoad(GONE, e)).toEqual(GONE);
   });
 });

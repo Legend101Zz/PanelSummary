@@ -1,8 +1,9 @@
 /** Run one production goal through the sealed Pi harness. Used by the HTTP server and the experiment CLI. */
-import { runGoal, GoalRunError, VISION_MODELS, type AllowedModel, type GoalTrace, type JsonValue, type ThinkingLevel } from "@panelsummary/agent-runtime";
+import { runGoal, GoalRunError, VISION_MODELS, type AllowedModel, type GoalTrace, type JsonValue, type Relay, type ThinkingLevel } from "@panelsummary/agent-runtime";
 
 import { GOALS, InputError, type ExperimentalGoalType, type GoalType } from "./goals/index.js";
 import type { GoalDefinition } from "./goals/types.js";
+import { guarded } from "./hard-candidates.js";
 import { loadSkill } from "./skills/load.js";
 
 export interface GoalRequest<T extends string = GoalType> {
@@ -12,6 +13,8 @@ export interface GoalRequest<T extends string = GoalType> {
   model?: AllowedModel;
   thinking?: ThinkingLevel;
   vision?: boolean;
+  /** For a goal on a person's own key (relay-run.ts). */
+  relay?: Relay;
 }
 
 export type GoalOutcome =
@@ -21,6 +24,7 @@ export type GoalOutcome =
 /**
  * code is PROVIDER_LIMIT, PROVIDER_UNAVAILABLE or PROVIDER_AUTH when the provider refused the call;
  * the provider_* fields then carry its error type, HTTP status and message (no key, no headers).
+ * For a goal on a person's own key it is one of OWN_KEY_*, and all texts are ours.
  */
 export interface GoalError {
   code: string;
@@ -61,17 +65,19 @@ export async function executeDefinition(
       thinking,
       skill,
       userPrompt: prepared.userPrompt,
-      tools: prepared.tools,
+      tools: guarded(prepared.tools),
       submitTool: prepared.submitTool,
       limits: prepared.limits,
       allowImages: prepared.allowImages,
       textFallbackArgument: "candidate_json",
       signal,
+      relay: request.relay,
     });
     return { state: "SUCCEEDED", result: prepared.finalize(accepted), trace };
   } catch (error) {
     const trace = error instanceof GoalRunError ? error.trace : undefined;
-    const message = error instanceof Error ? error.message : String(error);
+    // An error from outside the run can quote the accepted answer: a person's own words, on their own key.
+    const message = request.relay && !trace ? "the goal failed inside the worker" : error instanceof Error ? error.message : String(error);
     const cancelled = signal?.aborted || trace?.stop_reason === "cancelled";
     const provider = !cancelled && trace?.stop_reason === "provider_error" ? trace.provider_error : undefined;
     if (provider) {

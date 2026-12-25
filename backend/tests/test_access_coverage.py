@@ -6,7 +6,7 @@ import inspect
 import re
 from pathlib import Path
 
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, APIWebSocketRoute
 
 ACCESS_CALLS = (
     "book_for_read(",
@@ -18,6 +18,7 @@ ACCESS_CALLS = (
     "require_maker(",
     "require_user(",
     "require_site_owner(",
+    "only_the_site_owner(",
 )
 
 # Open to everyone and the same for everyone: they read no book and no person. The sign-in routes (under /auth
@@ -29,6 +30,9 @@ OPEN_ROUTES = {
     "/samples/{sample_id}/preview",
     "/samples/{sample_id}/pdf/page/{page_num}",
 }
+# Open to everyone, and it reads books, but the same ones whoever asks: it asks the database for what everybody may read
+# and gives nobody more (test_feed.py asks as a guest, a member, the maker and the site owner).
+SAME_BOOKS_FOR_EVERYONE = {"/feed"}
 # With the slash: a future route such as /authors is not a sign-in route and must not be hidden.
 SIGN_IN_PREFIXES = ("/auth/", "/api/auth/")
 
@@ -40,11 +44,32 @@ def test_every_handler_calls_the_access_module():
 
     missing = []
     for route in app.routes:
-        if not isinstance(route, APIRoute) or route.path in OPEN_ROUTES or route.path.startswith(SIGN_IN_PREFIXES):
+        if not isinstance(route, APIRoute) or route.path in OPEN_ROUTES | SAME_BOOKS_FOR_EVERYONE or route.path.startswith(SIGN_IN_PREFIXES):
             continue
         if not any(call in inspect.getsource(route.endpoint) for call in ACCESS_CALLS):
             missing.append(f"{sorted(route.methods)} {route.path}")
     assert not missing, f"these routes never ask the access module who is asking: {missing}"
+
+
+def test_the_one_socket_asks_who_is_there():
+    """The middleware sees HTTP only, so a socket has to check the Origin and the session itself. A new one needs a look too."""
+    from app import relay
+    from app.main import app
+
+    sockets = {route.path: route.endpoint for route in app.routes if isinstance(route, APIWebSocketRoute)}
+    assert list(sockets) == ["/relay"]
+    source = inspect.getsource(sockets["/relay"])
+    assert 'ws.headers.get("origin") not in get_settings().cors_origins_list' in source and "relay.standing(token)" in source
+    standing = inspect.getsource(relay.standing)
+    assert "session_user(" in standing and "can_use_own_key(" in standing
+
+
+def test_the_worker_s_way_in_is_no_route():
+    """It is answered in front of the Origin check and the body limit (app/api/relay.py). A route under this address would
+    be answered there too: with a 404."""
+    from app.main import app
+
+    assert not [route.path for route in app.routes if getattr(route, "path", "").startswith("/internal")]
 
 
 def test_the_open_routes_are_real_routes():
@@ -52,7 +77,7 @@ def test_the_open_routes_are_real_routes():
     from app.main import app
 
     paths = {route.path for route in app.routes if isinstance(route, APIRoute)}
-    assert OPEN_ROUTES <= paths
+    assert OPEN_ROUTES | SAME_BOOKS_FOR_EVERYONE <= paths
 
 
 _LOAD_BY_ID = re.compile(
@@ -65,11 +90,9 @@ _LOAD_BY_ID = re.compile(
 # nothing checked is a new line here, seen in review. (file, the line as written) -> why it is safe.
 ALLOWED_RELOADS = {
     ("editions.py", "fresh = await Edition.find_one(Edition.id == edition.id)"): "the edition of a checked id, after a raw update",
-    ("editions.py", "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(job_id))"): "job_view: the id of a checked edition's job",
-    (
-        "editions.py",
-        "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(edition.job_id))",
-    ): "cancel: the job of an edition already loaded for writing",
+    ("editions.py", "job = await GenerationJob.find_one(GenerationJob.id == ObjectId(job_id))"): "_job_of: the id of a checked edition's job",
+    ("library.py", "existing = await LibraryBook.get(existing.id)"): "upload: the uploader's own book, read again after its job ended",
+    ("library.py", "row = await LibraryBook.get(existing.id)"): "upload: the uploader's own book, when another send wrote it first",
 }
 
 

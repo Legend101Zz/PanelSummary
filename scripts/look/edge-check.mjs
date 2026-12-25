@@ -38,8 +38,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { signInAs } from "./session.mjs";
-import { errorBlock, launchChrome } from "./kit.mjs";
+import { fixtureBooks, signInAs } from "./session.mjs";
+import { errorBlock, launchChrome, untilClosed } from "./kit.mjs";
 import { seedTargetProblem } from "./lib.mjs";
 
 const ROOT = fileURLToPath(new URL("../..", import.meta.url));
@@ -75,9 +75,7 @@ if (seedTargetProblem(process.env)) {
 {
   let ids = null;
   try {
-    const r = await fetch(`${API}/books`, { headers: { accept: "application/json" } });
-    const list = r.ok ? await r.json() : null;
-    ids = Array.isArray(list) ? list.map((b) => b?.id) : null;
+    ids = (await fixtureBooks(API))?.map((b) => b?.id) ?? null;
   } catch {
     ids = null;
   }
@@ -123,7 +121,7 @@ async function open(w, h) {
   ctx.on("requestfinished", (req) => {
     if (req.method() !== "GET" && req.method() !== "HEAD") reached.push(`${req.method()} ${req.url()}`);
   });
-  await ctx.route("**/*", async (route) => {
+  await ctx.route("**/*", untilClosed(async (route) => {
     const req = route.request();
     if (req.method() !== "GET" && req.method() !== "HEAD") {
       attempts.push(`${req.method()} ${req.url()}`);
@@ -135,7 +133,7 @@ async function open(w, h) {
       return route.fulfill({ response: r, json: list });
     }
     return route.continue();
-  });
+  }));
   await signInAs(ctx, "owner");
   await ctx.addInitScript(() => localStorage.setItem("ps-theme", "light"));
   const page = await ctx.newPage();
@@ -145,7 +143,7 @@ async function open(w, h) {
 }
 
 async function shelf(page) {
-  await page.goto(WEB + "/", { waitUntil: "networkidle" }).catch(() => {});
+  await page.goto(WEB + "/shelf", { waitUntil: "networkidle" }).catch(() => {});
   await page.waitForSelector("[data-stop]");
   await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
 }
@@ -264,7 +262,7 @@ for (const [w, h] of [
   await page.waitForSelector("[data-stop]");
   await page.waitForTimeout(500);
   s = await state(page);
-  check(s.path === "/" && s.dialogs === 0 && s.overflow === "" && !s.inert, `${w} (a) Back returns to a live shelf with no dialog`);
+  check(s.path === "/shelf" && s.dialogs === 0 && s.overflow === "" && !s.inert, `${w} (a) Back returns to a live shelf with no dialog`);
 
   // (b) the poll takes the picked book off the shelf, then brings it back
   await shelf(page);
@@ -329,7 +327,7 @@ for (const [w, h] of [
   await page.keyboard.press("Enter"); // long after the swap: focus is on the dialog, so Enter presses nothing
   await page.waitForTimeout(300);
   s = await state(page);
-  check(tried(from) === 0 && s.dialogs === 1 && s.path === "/", `${w} (d) a later Enter on the dialog presses nothing (${tried(from)})`);
+  check(tried(from) === 0 && s.dialogs === 1 && s.path === "/shelf", `${w} (d) a later Enter on the dialog presses nothing (${tried(from)})`);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
   s = await state(page);
@@ -358,7 +356,7 @@ for (const [w, h] of [
   check(within < 400, `${w} (f) both presses came within 400 ms of the swap (${within} ms)`);
   check(tried(from) === 0, `${w} (f) Enter and a click right after the swap: no request attempted (${tried(from)})`);
   check(s.status === "Press again to resume drawing.", `${w} (f) the refused click says so in the status line ("${s.status}")`);
-  check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (f) the volume is still out, not resuming (${s.active})`);
+  check(s.dialogs === 1 && s.path === "/shelf" && !s.active?.includes("Resuming"), `${w} (f) the volume is still out, not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}f-swap-then-press-${w}.png` });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
@@ -375,7 +373,7 @@ for (const [w, h] of [
   await page.waitForTimeout(800);
   s = await state(page);
   check(tried(from) === 0, `${w} (g) Esc then Enter: no request attempted (${tried(from)})`);
-  check(s.dialogs === 0 && s.stop === PRINCE && s.path === "/", `${w} (g) the volume is back, focus on its spine (${s.active})`);
+  check(s.dialogs === 0 && s.stop === PRINCE && s.path === "/shelf", `${w} (g) the volume is back, focus on its spine (${s.active})`);
   // Put back, then a click on the spot where Resume drawing was, during the flight back
   await pickUp(page, PRINCE);
   await page.waitForTimeout(400);
@@ -387,7 +385,7 @@ for (const [w, h] of [
   await page.waitForTimeout(800);
   s = await state(page);
   check(tried(from) === 0, `${w} (g) Put back, then a click where Resume drawing was and Enter: no request attempted (${tried(from)})`);
-  check(s.dialogs === 0 && s.path === "/", `${w} (g) the volume is back on the shelf`);
+  check(s.dialogs === 0 && s.path === "/shelf", `${w} (g) the volume is back on the shelf`);
 
   // (h) a held Enter on a stopped book's spine: it comes out, Resume drawing is not pressed
   await shelf(page);
@@ -397,7 +395,7 @@ for (const [w, h] of [
   await page.waitForTimeout(400);
   s = await state(page);
   check(tried(from) === 0, `${w} (h) held Enter for 1.5 s on a stopped spine: no request attempted (${tried(from)})`);
-  check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (h) the volume is out and not resuming (${s.active})`);
+  check(s.dialogs === 1 && s.path === "/shelf" && !s.active?.includes("Resuming"), `${w} (h) the volume is out and not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}h-held-enter-stopped-${w}.png` });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
@@ -422,7 +420,7 @@ for (const [w, h] of [
   check(s.status === "Press again to resume drawing.", `${w} (j) the status line says "Press again to resume drawing." ("${s.status}")`);
   const boxAfter = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
   check(sameBox(boxBefore, boxAfter), `${w} (j) the line did not move Resume drawing (${JSON.stringify(boxBefore)} -> ${JSON.stringify(boxAfter)})`);
-  check(s.dialogs === 1 && s.path === "/" && !s.active?.includes("Resuming"), `${w} (j) the volume is still out, not resuming (${s.active})`);
+  check(s.dialogs === 1 && s.path === "/shelf" && !s.active?.includes("Resuming"), `${w} (j) the volume is still out, not resuming (${s.active})`);
   await page.screenshot({ path: `${OUT}j-synthetic-click-${w}.png` });
 
   // (k) the deliberate second press, 500 ms after the line: taken. Its POST is aborted in the browser (never reaches the API)
@@ -441,9 +439,9 @@ for (const [w, h] of [
   check(attempts[attempts.length - 1] === resumeUrl, `${w} (k) it was the fixture edition's resume (${attempts[attempts.length - 1]})`);
   // an aborted request got no answer: the notice must not claim the outcome (the server could have taken it)
   check(s.alert === "We could not confirm that the drawing resumed. Open the book to see.", `${w} (k) the aborted request shows the notice that does not claim the outcome ("${s.alert}")`);
-  check(s.dialogs === 1 && s.path === "/" && s.status === "", `${w} (k) the dialog stays open; the line has gone (${s.path}, "${s.status}")`);
-  const books = await fetch(`${API}/books`).then((r) => r.json());
-  const prince = books.find((b) => b.id === PRINCE);
+  check(s.dialogs === 1 && s.path === "/shelf" && s.status === "", `${w} (k) the dialog stays open; the line has gone (${s.path}, "${s.status}")`);
+  const books = await fixtureBooks(API);
+  const prince = books?.find((b) => b.id === PRINCE);
   check(prince?.latest_edition?.status === "cancelled", `${w} (k) the API still has the edition stopped (${prince?.latest_edition?.status})`);
   await page.screenshot({ path: `${OUT}k-second-press-${w}.png` });
   await page.keyboard.press("Escape");
@@ -467,7 +465,7 @@ for (const [w, h] of [
   s = await state(page);
   check(p.downs.length === 1 && p.downs[0] < 900 && p.ups.length === 1 && p.ups[0] > 1000, `${w} (l) timing: down inside the window, up after it (down ${p.downs}, up ${p.ups} ms)`);
   check(tried(from) === 0, `${w} (l) a press begun inside the window, released after it: no request attempted (${tried(from)})`);
-  check(s.status === LINE && s.dialogs === 1 && s.path === "/", `${w} (l) refused, and the line says so ("${s.status}")`);
+  check(s.status === LINE && s.dialogs === 1 && s.path === "/shelf", `${w} (l) refused, and the line says so ("${s.status}")`);
   const lAfter = await page.getByRole("button", { name: "Resume drawing" }).boundingBox();
   check(sameBox(lBox, lAfter), `${w} (l) the line did not move Resume drawing (${JSON.stringify(lBox)} -> ${JSON.stringify(lAfter)})`);
   await page.screenshot({ path: `${OUT}l-press-across-window-${w}.png` });
@@ -498,7 +496,7 @@ for (const [w, h] of [
     `${w} (m) timing: first tap inside the window, second past it, under 400 ms apart (downs ${p.downs}, ups ${p.ups} ms)`,
   );
   check(tried(from) === 0, `${w} (m) a double tap across the window: no request attempted (${tried(from)})`);
-  check(s.status === LINE && s.dialogs === 1 && s.path === "/", `${w} (m) both refused, the line shows ("${s.status}")`);
+  check(s.status === LINE && s.dialogs === 1 && s.path === "/shelf", `${w} (m) both refused, the line shows ("${s.status}")`);
   await page.screenshot({ path: `${OUT}m-double-tap-${w}.png` });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
@@ -511,7 +509,7 @@ for (const [w, h] of [
   await holdEnter(page);
   await page.waitForTimeout(400);
   s = await state(page);
-  check(s.dialogs === 1 && s.path === "/", `${w} (e) held Enter for 1.5 s: the volume is out and no action ran (${s.path})`);
+  check(s.dialogs === 1 && s.path === "/shelf", `${w} (e) held Enter for 1.5 s: the volume is out and no action ran (${s.path})`);
   check(s.inDialog && s.active?.includes("Read"), `${w} (e) focus landed on the first action (${s.active})`);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
@@ -521,7 +519,7 @@ for (const [w, h] of [
   await page.locator(`[data-vol="${PRINCE}"]`).dblclick();
   await page.waitForTimeout(900);
   s = await state(page);
-  check(s.dialogs === 1 && s.path === "/", `${w} (i) a double click on a spine: the volume is out and stays out`);
+  check(s.dialogs === 1 && s.path === "/shelf", `${w} (i) a double click on a spine: the volume is out and stays out`);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
   // a click on the panel's first link (Read) at once, while the panel is still invisible: nothing happens
@@ -530,7 +528,7 @@ for (const [w, h] of [
   if (read) await page.mouse.click(read.x + read.width / 2, read.y + read.height / 2);
   await page.waitForTimeout(900);
   s = await state(page);
-  check(!!read && s.dialogs === 1 && s.path === "/", `${w} (i) a click on Read before the panel shows does nothing (${s.path})`);
+  check(!!read && s.dialogs === 1 && s.path === "/shelf", `${w} (i) a click on Read before the panel shows does nothing (${s.path})`);
   await page.keyboard.press("Escape");
   await page.waitForTimeout(700);
 

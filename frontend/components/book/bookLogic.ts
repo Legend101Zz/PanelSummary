@@ -1,5 +1,5 @@
 // Pure logic of the book page (the control room). No React, no fetch: the page and its parts call these.
-import { isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
+import { ApiError, isActive, type BookDetail, type BookParts, type BookRemaining, type BookSection, type GenerateBody, type EditionDetail, type EditionPageSummary, type EditionScope, type EditionStatus, type Preflight, type Timings } from "../../lib/api";
 import { NEWER_PART_SHOWN, STOP_UNSURE, plural, type StopStage } from "../../lib/words";
 import { classifyFailure, type PaidKind } from "./startCheck";
 
@@ -27,17 +27,25 @@ export function queuedDrawKind(e: Pick<EditionDetail, "status" | "has_plan" | "p
   return drawingTried(e) ? "again" : "first";
 }
 
-/** Seconds a run has been going: the time of earlier jobs (a pause before a resume does not count) plus the current job. */
-export function runningSeconds(edition: Pick<EditionDetail, "created_at" | "active_seconds" | "job">, now: number): number | null {
+/**
+ * Seconds a run has been going: the time of earlier jobs (a pause before a resume does not count) plus the current job. A free manga may
+ * have waited in line, and that is no drawing: its time counts from the server's own mark of the first start, and after that it is not known.
+ */
+export function runningSeconds(edition: Pick<EditionDetail, "created_at" | "active_seconds" | "job" | "lane" | "timings">, now: number): number | null {
   const base = edition.active_seconds ?? 0;
+  if (edition.lane === "free") {
+    const began = base > 0 ? null : ms(edition.timings?.generate_started_at);
+    return began === null ? null : Math.max(0, (now - began) / 1000);
+  }
   const jobStart = ms(edition.job?.created_at) ?? ms(edition.created_at);
   if (jobStart === null) return null;
   return Math.max(0, base + (now - jobStart) / 1000);
 }
 
-/** "Took ...": active_seconds when the server recorded it, else finished_at - created_at (v0.1 editions). */
-export function tookSeconds(edition: Pick<EditionDetail, "created_at" | "finished_at" | "active_seconds" | "job">): number | null {
+/** "Took ...": active_seconds when the server recorded it, else finished_at - created_at (v0.1 editions; a free manga may have waited in between). */
+export function tookSeconds(edition: Pick<EditionDetail, "created_at" | "finished_at" | "active_seconds" | "job" | "lane">): number | null {
   if (edition.active_seconds) return edition.active_seconds;
+  if (edition.lane === "free") return null;
   const end = ms(edition.finished_at) ?? ms(edition.job?.finished_at);
   const start = ms(edition.created_at);
   return end !== null && start !== null ? Math.max(0, (end - start) / 1000) : null;
@@ -111,14 +119,14 @@ export const pdfRange = (a: number, b: number) => (a === b ? `${a}` : `${a}–${
 // Stop stage of a failed run
 // ---------------------------------------------------------------------------
 
-/** Which stage a failed run stopped in. The provider stop says it; else the error text; else what exists. */
-export function failedStage(e: Pick<EditionDetail, "error" | "has_plan" | "page_total" | "provider_stop" | "pages">): StopStage {
-  const stage = e.provider_stop?.stage;
+/** Which stage a failed run stopped in. The server's field says it, or the provider stop; an old answer without the field has it in its error text; else what exists. */
+export function failedStage(e: Pick<EditionDetail, "error" | "has_plan" | "page_total" | "provider_stop" | "pages" | "failed_stage">): StopStage {
+  const stage = e.failed_stage ?? e.provider_stop?.stage;
   if (stage === "understanding") return "reading";
   if (stage === "plan") return "planning";
   if (stage === "drawing") return "drawing";
   // a crash as the job runner records it starts with the exception name: "RuntimeError: plan failed after 2 attempts: ..."
-  const text = (e.error ?? "").replace(/^\w+(Error|Exception):\s*/, "");
+  const text = e.failed_stage === undefined ? (e.error ?? "").replace(/^\w+(Error|Exception):\s*/, "") : "";
   if (/^understanding/i.test(text)) return "reading";
   if (/^plan/i.test(text)) return "planning";
   if (/^draw|page \d+/i.test(text)) return "drawing";
@@ -226,7 +234,7 @@ export function toggleSection(ids: readonly string[], id: string, sections: read
 
 /** Reasons Generate is off for a book, for the line beside it. null = not off. */
 export function generateOffReason(args: { bookStatus: string; blocked: boolean; choiceIncomplete: boolean; overLimit: boolean }): string | null {
-  if (args.bookStatus === "failed") return "Off because the PDF has no text.";
+  if (args.bookStatus === "failed") return "Off because the PDF could not be read.";
   if (args.bookStatus !== "parsed") return "Available when the PDF is read.";
   if (args.overLimit) return "Off because this choice is over the limit.";
   if (args.blocked) return "Off because the book is over the limit.";
@@ -239,6 +247,9 @@ export function generateOffReason(args: { bookStatus: string; blocked: boolean; 
 // ---------------------------------------------------------------------------
 
 export type ActionKind = "generate" | "cancel" | "resume" | "retry" | "approve" | "redraw";
+
+/** The person signed out, or may not do this (any more): trying again or another choice does not help, and the server's reason says all. */
+const NOT_ALLOWED = [401, 403];
 
 /** The text of an action error: what failed, the server reason, then the next step. Shape is the same for every action. */
 export function actionErrorText(kind: ActionKind, reason: string, status: number | null, page?: number): string {
@@ -255,13 +266,27 @@ export function actionErrorText(kind: ActionKind, reason: string, status: number
   const next =
     status === 0
       ? " Check that the server is running, then try again."
-      : kind === "generate" && (status === 422 || status === 400 || status === 409)
-        ? " Nothing was started and nothing was spent. Choose a different book, or change the book and try again."
-        : " Try again in a moment.";
+      : NOT_ALLOWED.includes(status ?? 0)
+        ? ""
+        : kind === "generate" && (status === 422 || status === 400 || status === 409)
+          ? " Nothing was started and nothing was spent. Choose a different book, or change the book and try again."
+          : " Try again in a moment.";
   // No connection: the next step already says what is wrong, so the raw reason is not repeated.
   const why = status !== 0 && reason.trim() ? ` ${reason.trim().replace(/\.?$/, ".")}` : "";
   return `${what}${why}${next}`.replace(/\s+/g, " ");
 }
+
+/**
+ * What a refusal with a code says, also with one that this page does not know: the server's sentence and nothing after it. It says why and what to do, and
+ * "Try again in a moment." or "Choose a different book" may be false. `error`: what the request threw. null: no code, or no sentence.
+ */
+export function codedSentence(reason: string, error: unknown): string | null {
+  const said = reason.trim();
+  return error instanceof ApiError && error.code && said ? said.replace(/([^.!?])$/, "$1.") : null;
+}
+
+/** What a refused Resume or Retry says on the shelf and in the reader. `error`: what the request threw. */
+export const resumeRefusedText = (r: { reason: string; status: number }, error: unknown): string => codedSentence(r.reason, error) ?? actionErrorText("resume", r.reason, r.status);
 
 // ---------------------------------------------------------------------------
 // Continue with the next section (D38, D39)
@@ -283,12 +308,12 @@ export function continueBody(continueFrom: string, sectionIds: readonly string[]
 
 /**
  * What a refused Continue says. A 409 is about the page, not the choice (it is behind: the book has a newer part), so it is the server's
- * sentence, or, once the page shows that part, that it does. Any other refusal is about the choice: the reason, then what to do.
+ * sentence, or, once the page shows that part, that it does. Nor is a 401 or 403 about the choice. Any other refusal is: the reason, then what to do.
  */
 export function continueRefusalText(status: number, reason: string, newerShown: boolean): string {
   if (newerShown) return NEWER_PART_SHOWN;
   const said = reason.trim() ? reason.trim().replace(/\.?$/, ".") : "";
-  return status === 409 && said ? said : `${said} Nothing was started and nothing was spent. Choose other sections and try again.`.trim();
+  return (status === 409 || NOT_ALLOWED.includes(status)) && said ? said : `${said} Nothing was started and nothing was spent. Choose other sections and try again.`.trim();
 }
 
 /** Whether the parts list is worth showing: two parts or more. One part is the edition the page already shows. */

@@ -1,8 +1,11 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BookStatus, LibraryBook } from "@/lib/api";
-import { Stand, StandFrame } from "./Stand";
+import { stage } from "@/lib/testing/stage";
+import { Stand, StandBooks, StandFrame } from "./Stand";
+
+vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 
 function book(id: string, title: string): LibraryBook {
   return {
@@ -114,5 +117,38 @@ describe("the lamp on the stand", () => {
   it("the light is its own hidden layer, apart from the lamp", () => {
     const out = renderToStaticMarkup(createElement(StandFrame, { children: createElement("p", null, "inside") }));
     expect(out).toMatch(/<div[^>]*aria-hidden="true"[^>]*data-light=""/);
+  });
+});
+
+describe("the arrow keys over two rows", () => {
+  /** A stop as the page lays it out: in its row, which stands in its section on the stand. */
+  const onStand = (rows: [number, string[]][]) => {
+    const wall = { hasAttribute: (name: string) => name === "data-stand" };
+    const focused: string[] = [];
+    const stops = rows.flatMap(([top, ids]) => {
+      const row = { offsetTop: top, offsetLeft: 20, offsetParent: wall, hasAttribute: () => false };
+      return ids.map((id, i) => ({ dataset: { stop: id }, offsetTop: 66, offsetLeft: i * 100, offsetWidth: 90, offsetHeight: 270, offsetParent: row, hasAttribute: () => false, focus: () => void focused.push(id) }));
+    });
+    return { stops, focused, stand: { querySelectorAll: () => stops } };
+  };
+  const page = onStand([[56, ["a", "b", "c"]], [472, ["x", "y"]]]);
+  const press = (row: string[], from: string, key: string) => {
+    const own = page.stops.filter((s) => row.includes(s.dataset.stop));
+    const rowEl = { querySelectorAll: () => own, closest: () => page.stand };
+    const s = stage(StandBooks, { books: row.map((id) => book(id, id)), onPick: () => undefined, addSlot: false }, [], (el) => (el.props.onKeyDown ? rowEl : null));
+    const keyed = s.all("div").find((d) => d.props.onKeyDown)!;
+    page.focused.length = 0;
+    (keyed.props.onKeyDown as (e: object) => void)({ key, target: page.stops.find((x) => x.dataset.stop === from), currentTarget: rowEl, preventDefault: () => undefined });
+    return page.focused;
+  };
+  it("down from the first row goes to the volume under it in the second, and up goes back", () => {
+    expect(press(["a", "b", "c"], "b", "ArrowDown")).toEqual(["y"]);
+    expect(press(["a", "b", "c"], "c", "ArrowDown")).toEqual(["y"]);
+    expect(press(["x", "y"], "x", "ArrowUp")).toEqual(["a"]);
+  });
+  it("left, right, Home and End stay on their row", () => {
+    expect(press(["a", "b", "c"], "c", "ArrowRight")).toEqual(["c"]);
+    expect(press(["x", "y"], "x", "ArrowLeft")).toEqual(["x"]);
+    expect(press(["x", "y"], "x", "End")).toEqual(["y"]);
   });
 });

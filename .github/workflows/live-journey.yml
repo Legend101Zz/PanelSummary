@@ -207,7 +207,7 @@ jobs:
               PLAN_MODEL="$PLAN_MODEL" PLAN_THINKING="$PLAN_THINKING"
               PAGE_MODEL="$PAGE_MODEL" PAGE_THINKING="$PAGE_THINKING" RETRY_THINKING="$RETRY_THINKING"
               STORAGE_DIR="$LIVE_DIR/storage")
-          setsid nohup env -C backend "${bk[@]}" .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 \
+          setsid nohup env -C backend "${bk[@]}" .venv/bin/python -m app.serve --host 127.0.0.1 --port 8000 \
             >"$LIVE_DIR/logs/api.log" 2>&1 </dev/null &
           echo $! > "$LIVE_DIR/pids/api.pid"
           for _ in $(seq 1 60); do curl -sf http://127.0.0.1:8000/health >/dev/null && break; sleep 1; done

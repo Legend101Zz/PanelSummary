@@ -19,6 +19,26 @@ export function writeReviewPlan(on: boolean): void {
   }
 }
 
+/** Whose model key draws this person's manga: ours (the free pages) or their own. The choice only; a key of their own is in lib/ownKey/keyStore.ts. */
+export type DrawWith = "ours" | "own";
+const DRAW_WITH_KEY = "ps-draw-with";
+
+export function drawWith(): DrawWith {
+  try {
+    return window.localStorage.getItem(DRAW_WITH_KEY) === "own" ? "own" : "ours";
+  } catch {
+    return "ours";
+  }
+}
+
+export function setDrawWith(choice: DrawWith): void {
+  try {
+    window.localStorage.setItem(DRAW_WITH_KEY, choice);
+  } catch {
+    // Storage is blocked: the choice lasts for this page only.
+  }
+}
+
 /** How the reader shows a book: "page" is a whole page at a time, "panel" is panel by panel. Kept in this browser (position.ts preferences). */
 export type ReaderMode = "page" | "panel";
 export const READER_MODE_PREF = "reader-mode";

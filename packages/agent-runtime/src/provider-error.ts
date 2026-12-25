@@ -9,12 +9,14 @@
  * never keeps headers or a key.
  */
 
+import type { OwnKeyCode } from "./relay.js";
+
 export const PROVIDER_ERROR_CODES = ["PROVIDER_LIMIT", "PROVIDER_UNAVAILABLE", "PROVIDER_AUTH"] as const;
 export type ProviderErrorCode = (typeof PROVIDER_ERROR_CODES)[number];
 
 export interface ProviderError {
-  /** PROVIDER_LIMIT: rate or plan limit. PROVIDER_UNAVAILABLE: 5xx, overloaded, no connection. PROVIDER_AUTH: 401/403. */
-  code: ProviderErrorCode;
+  /** PROVIDER_LIMIT: rate or plan limit. PROVIDER_UNAVAILABLE: 5xx, overloaded, no connection. PROVIDER_AUTH: 401/403. OWN_KEY_*: a run on a person's own key (relay.ts). */
+  code: ProviderErrorCode | OwnKeyCode;
   /** The provider's error type (for example "rate_limit_error"), or "http_429" when it gave none. */
   type: string;
   /** HTTP status when the message carries one. */

@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { loadPage, type EditionDetail, type EditionPageSummary } from "@/lib/api";
 import { useNearViewport } from "@/lib/hooks";
-import { PAID_AGAIN } from "@/lib/words";
+import { FREE_REDRAW, OWN_KEY, PAID_AGAIN } from "@/lib/words";
 import { SvgPage } from "@/components/SvgPage";
 import { ChapterLabel, PageFrame, PaidButton, PaidLineSlot, PaidLineText, Sfx, Skeleton, Switch, cx, motifs } from "@/components/ui";
+import type { FreeView } from "./FreePages";
 import { groupBySection, mangaRanges, pdfRange } from "./bookLogic";
-import type { BookPageState } from "./pageState";
+import { blockRow } from "./freeLogic";
+import { asWaiting, type BookPageState } from "./pageState";
 import styles from "./Book.module.css";
 
 function usePageSvg(editionId: string, page: EditionPageSummary) {
@@ -106,6 +108,8 @@ export function BeatRow({
   redrawing,
   onRedraw,
   held = false,
+  free = null,
+  on = "ours",
 }: {
   bookId: string;
   editionId: string;
@@ -115,7 +119,13 @@ export function BeatRow({
   onRedraw: (n: number) => void;
   /** The page is finding out whether a drawing started (startCheck.ts): the button is off. */
   held?: boolean;
+  /** A member's free pages: what one more drawing uses, or why there is none (`block`). Null for the site owner. */
+  free?: FreeView | null;
+  /** On whose key one more drawing goes, or the sentence that says why there is none (goOn.ts, oneWay). */
+  on?: string;
 }) {
+  const own = on === "own";
+  const noRedraw = own ? null : on !== "ours" ? on : blockRow(free?.block ?? null, free?.state?.limit, free?.now);
   const { ref, svg } = usePageSvg(editionId, page);
   const n = page.page_number;
   const drawn = page.status === "accepted";
@@ -147,16 +157,19 @@ export function BeatRow({
         <p>{page.beat || "No beat was recorded for this page."}</p>
         {!drawn && !failed ? <p className={styles.beatState}>{page.status === "drawing" ? "Drawing now." : "Not drawn yet."}</p> : null}
         {failed ? <p className={styles.beatState}>This page could not be drawn.</p> : null}
-        {drawn && canRedraw ? (
+        {drawn && canRedraw && noRedraw ? (
+          <p className={styles.beatState}>{noRedraw}</p>
+        ) : drawn && canRedraw ? (
           <div className={styles.redraw}>
             {/* a refused press shows its line in the note's place; the note comes back when the line clears */}
             <PaidLineSlot>
               {(line) => (
                 <>
-                  <PaidButton again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} disabled={held} accessibleName={`Draw page ${n} again`}>
-                    {redrawing ? "Drawing again" : "Draw this page again"}
+                  {/* the note says who pays, and that line covers it: so the button says it too, and another payer is a new button with a new guard */}
+                  <PaidButton key={own ? "own" : "ours"} again={PAID_AGAIN.redraw} variant="secondary" size="sm" onClick={() => onRedraw(n)} loading={redrawing} disabled={held} accessibleName={`Draw page ${n} again${own ? " with my key" : ""}`}>
+                    {redrawing ? "Drawing again" : own ? OWN_KEY.redrawOwn : "Draw this page again"}
                   </PaidButton>
-                  {line ? <PaidLineText>{line}</PaidLineText> : <span className={styles.redrawNote}>About $0.02 (estimate)</span>}
+                  {line ? <PaidLineText>{line}</PaidLineText> : <span className={styles.redrawNote}>{own ? OWN_KEY.redraw : free ? FREE_REDRAW : "About $0.02 (estimate)"}</span>}
                 </>
               )}
             </PaidLineSlot>
@@ -174,9 +187,11 @@ function hintOf(state: BookPageState, drawn: number, total: number): string {
       return "Pages appear here as they are drawn. Pick one to start reading there.";
     case "ready1":
       return "Pages appear here as they are drawn.";
+    case "queued":
+      return drawn > 0 ? `${drawn} of ${total} drawn. Pick one to start reading there.` : "";
     case "partial":
-    case "stopped":
-      return `${drawn} of ${total} drawn. Pick one to start reading there.`;
+    case "stopped": // a run can end before a page is drawn: then there is none to pick
+      return `${drawn} of ${total} drawn.${drawn > 0 ? " Pick one to start reading there." : ""}`;
     case "finished":
       return "Pick one to start reading there.";
     case "review":
@@ -189,7 +204,7 @@ function hintOf(state: BookPageState, drawn: number, total: number): string {
 /** D. The Pages section: the slashed "18 Pages" label, a hint, and the grid. "Show page beats" turns it into a list with one beat for each page. */
 export function PagesGrid({
   bookId,
-  edition,
+  edition: given,
   state,
   sectionTitles,
   canRedraw,
@@ -198,6 +213,8 @@ export function PagesGrid({
   held = false,
   showBeats = true,
   defaultBeats = false,
+  free = null,
+  redrawOn,
 }: {
   bookId: string;
   edition: EditionDetail;
@@ -212,8 +229,13 @@ export function PagesGrid({
   showBeats?: boolean;
   /** The beat list is shown from the start (the tests render it so). */
   defaultBeats?: boolean;
+  /** A member's free pages, for Draw this page again. Null for the site owner. */
+  free?: FreeView | null;
+  /** On whose key Draw this page again goes, or why it does not (goOn.ts, oneWay). */
+  redrawOn?: string;
 }) {
   const [beats, setBeats] = useState(defaultBeats);
+  const edition = state === "queued" ? asWaiting(given) : given;
   const total = edition.page_total || edition.pages.length;
   if (edition.pages.length === 0) return null;
   const drawn = edition.pages.filter((p) => p.status === "accepted").length;
@@ -250,7 +272,7 @@ export function PagesGrid({
                 </h3>
                 <ol className={styles.beatList2}>
                   {g.pages.map((p) => (
-                    <BeatRow key={p.page_number} bookId={bookId} editionId={edition.id} page={p} canRedraw={canRedraw} redrawing={redrawing === p.page_number} onRedraw={onRedraw} held={held} />
+                    <BeatRow key={p.page_number} bookId={bookId} editionId={edition.id} page={p} canRedraw={canRedraw} redrawing={redrawing === p.page_number} onRedraw={onRedraw} held={held} free={free} on={redrawOn} />
                   ))}
                 </ol>
               </section>

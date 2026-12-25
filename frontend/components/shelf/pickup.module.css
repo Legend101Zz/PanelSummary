@@ -160,9 +160,9 @@
 .actions { display: contents; }
 /* Keep private, under the actions of a finished volume of your own */
 .keepPrivate { align-self: stretch; padding-top: 12px; border-top: var(--app-border) dashed var(--app-line); }
-/* "Press again to resume drawing." under the actions, after a refused press. While Resume drawing is offered the box keeps
-   the line's room: its ::before holds the same words, hidden, in the same type, so it wraps exactly as the line will at any
-   width; the line sits on top of it. With no Resume drawing the box takes no room, but stays in the tree (a live region). */
+/* "Press again to resume drawing." under the actions, after a refused press. While Resume drawing is offered, or may
+   come, the box keeps the line's room: its ::before holds the same words, hidden, in the same type, so it wraps exactly as the line will at any
+   width; the line sits on top of it. Otherwise the box takes no room, but stays in the tree (a live region). */
 .statusBox { position: relative; align-self: stretch; }
 .statusBox:not([data-room]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .statusBox[data-room]::before { content: attr(data-room); display: block; visibility: hidden; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
@@ -217,6 +217,8 @@
   .panel .badgeSide { display: inline-flex; grid-column: 2; grid-row: 3; justify-self: start; margin-bottom: -2px; }
   .body { grid-column: 2; grid-row: 4; gap: 10px; }
   .actions > .act { width: 100%; min-height: 44px; padding: 0 14px; font-size: 16px; box-shadow: 3px 3px 0 var(--app-shadow); }
+  /* a quiet button has no edge to throw a shadow */
+  .actions > .plain { box-shadow: none; }
   .back { grid-column: 1 / -1; grid-row: 5; margin: 0; padding: 0; border: 0; }
   .back > .putBack { width: 100%; }
   .escHint { display: none; }

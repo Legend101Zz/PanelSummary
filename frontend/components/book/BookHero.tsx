@@ -2,9 +2,11 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import type { BookDetail, EditionDetail, LibraryBook } from "@/lib/api";
-import { useCanMake } from "@/lib/me";
-import { bookFacts, kickerParts, shelfLabel } from "@/lib/words";
+import { useSignedIn } from "@/lib/me";
+import { FEED, bookFacts, kickerParts, shelfLabel } from "@/lib/words";
 import { Badge, Burst, CheckIcon, ClockIcon, CloseIcon, NotDrawnIcon, PauseIcon, PencilIcon, Skeleton, TextLink, formatCount } from "@/components/ui";
+import { feedHref } from "@/components/feed/feedLogic";
+import { canSave } from "@/components/reader/fin";
 import { authorLine, heroTitleSize, inkedFraction } from "@/components/shelf/spine";
 import { stateBadge } from "./pageState";
 import { Volume, type HeroState } from "./Volume";
@@ -30,11 +32,11 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
   if (state === "loading") return <Skeleton shape="line" width={130} height={30} />;
   if (state === "reading") return <Badge icon={<ClockIcon />}>Reading the PDF</Badge>;
   const missing = edition ? edition.pages.filter((p) => p.status !== "accepted").length : 0;
-  const { text, tone } = stateBadge(state, { missing });
+  const { text, tone } = stateBadge(state, { missing, paused: edition?.provider_stop?.code === "OWN_KEY_AWAY" });
   switch (tone) {
     case "plain":
       return (
-        <Badge shape="dashed" icon={<NotDrawnIcon />}>
+        <Badge shape="dashed" icon={state === "queued" ? <ClockIcon /> : <NotDrawnIcon />}>
           {text}
         </Badge>
       );
@@ -66,7 +68,7 @@ function heroBadge(state: HeroState, edition: EditionDetail | null) {
 }
 
 /**
- * The top of the book page in every state (book-page.md sections 1 and 2): the shelf back link ("My shelf" for the maker, "Shelf" for everyone else), the volume with speed lines
+ * The top of the book page in every state (book-page.md sections 1 and 2): the link back to where the book stands (the shelf, or the feed for somebody else's that is not saved), the volume with speed lines
  * behind it, the kicker, the title at its hero size, the state badge and the PDF line. The body of the state comes as children.
  * It holds no action of its own: the buttons of each state are the page's.
  */
@@ -85,14 +87,15 @@ export function BookHero({ book, edition, state, coverSvg, children, madeBy }: B
     book.status === "parsed" ? bookFacts(book) : book.status === "failed" && book.page_count > 0 ? `PDF: ${formatCount(book.page_count)} pages` : null;
   const titleStyle = { fontSize: heroTitleSize(book.title, false), "--title-phone": `${heroTitleSize(book.title, true)}px` } as CSSProperties;
   const author = authorLine(book.author ?? ""); // as the spine shows it: no bracket
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
+  const inFeed = canSave(book) && !book.saved;
   const kicker = madeBy ? kickerParts(author, madeBy.handle, false) : kickerParts(author, null, true);
 
   return (
     <div className={styles.top}>
       <div className={styles.back}>
-        <TextLink href="/" kind="back">
-          {shelfLabel(canMake)}
+        <TextLink href={inFeed ? feedHref(book.id) : "/shelf"} kind="back">
+          {inFeed ? FEED.label : shelfLabel(signedIn)}
         </TextLink>
       </div>
       <div className={styles.hero} data-state={state}>

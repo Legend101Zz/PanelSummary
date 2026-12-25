@@ -9,27 +9,45 @@ Design rules:
   and each records the pages it spans. Units are what the harness cites.
 - A PDF with no extractable text raises ``NoTextError`` — it is never
   silently turned into an empty book.
+- What a PDF says about itself has a limit: it goes out with every list of books.
+- What a PDF hides counts for nothing: a title, an author or the name of a file that no page shows (see ``pdf_names``).
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import unicodedata
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Optional
 
 import fitz  # PyMuPDF
+
+from app.sources.pdf_names import MAX_NAME, NAMING_PAGES, Page, author_of, is_a_file, is_shown, title_of
 
 PARSER_NAME = "pymupdf-sections.v2"
 UNIT_TARGET_WORDS = 450
 UNIT_MAX_WORDS = 700
 UNIT_MIN_WORDS = 120
+LETTERS_OF_A_WORD = 12  # at the most, spaces too: see _counted
+MAX_PAGES = 3000
+MAX_SECTIONS = 1000
+MAX_SECTION_TITLE = 200
 
 
 class NoTextError(ValueError):
     """The PDF has no extractable text (for example a scanned book)."""
+
+
+class LockedPdfError(ValueError):
+    """The PDF opens only with a password."""
+
+
+class TooManyPagesError(ValueError):
+    """The PDF has, or says it has, more than ``MAX_PAGES`` pages."""
 
 
 @dataclass
@@ -87,8 +105,28 @@ def _clean(text: str) -> str:
     return _WS.sub(" ", text).strip()
 
 
+def _storable(text: str) -> str:
+    """A PDF can hold half of a character that takes two places (an emoji cut in two). No database stores that."""
+    return text.encode("utf-8", "replace").decode()
+
+
+def _at_most(limit: int, text: str) -> str:
+    """The text, cut at the end of its last whole word when it is too long, or inside a word that is too long itself."""
+    text = _storable(text)
+    if len(text) <= limit:
+        return text
+    whole_words = re.match(r"(.*)\s", text[: limit + 1], re.DOTALL)
+    return whole_words[1].rstrip() if whole_words else text[:limit]
+
+
 def _words(text: str) -> int:
     return len(text.split())
+
+
+def _counted(text: str) -> int:
+    """The words that a limit, a price and a person count: at least one for each 12 letters. A text can have few spaces, as
+    Chinese and Japanese do, and the model is paid by the letter. English has 5 to 6 letters for each word."""
+    return max(_words(text), len(text) // LETTERS_OF_A_WORD)
 
 
 def _page_lines(page: fitz.Page) -> list[tuple[str, float, bool]]:
@@ -101,7 +139,7 @@ def _page_lines(page: fitz.Page) -> list[tuple[str, float, bool]]:
         first = True
         for line in block.get("lines", []):
             spans = line.get("spans", [])
-            text = "".join(span.get("text", "") for span in spans)
+            text = _storable("".join(span.get("text", "") for span in spans))
             if not text.strip():
                 continue
             size = max((span.get("size", 0.0) for span in spans), default=0.0)
@@ -124,42 +162,62 @@ def _body_size(doc: fitz.Document) -> float:
     return counter.most_common(1)[0][0]
 
 
-def parse_pdf(path: str | Path) -> ParsedSource:
+def _blocks(lines: list[tuple[str, float, bool]], heading_min: float) -> list[tuple[float, str]]:
+    """The paragraphs of a page (0.0), and each line in the large letters of a heading by itself, with their size."""
+    blocks: list[tuple[float, str]] = []
+    buffer: list[str] = []
+    for text, size, _ in [*lines, ("", 0.0, True)]:
+        if text and size >= heading_min and len(text.strip()) <= 90 and not buffer:
+            blocks.append((round(size, 1), _clean(text)))
+        elif text:
+            buffer.append(text)
+        elif buffer:
+            blocks.append((0.0, _clean("\n".join(buffer))))
+            buffer = []
+    return blocks
+
+
+def parse_pdf(path: str | Path, old: Optional[dict[str, str]] = None) -> ParsedSource:
+    """``old``: the title and the author of a book that was read by an earlier rule (``app.migrate names``). They stay if the pages
+    show them."""
     path = Path(path)
     raw = path.read_bytes()
     doc = fitz.open(stream=raw, filetype="pdf")
     try:
+        if doc.needs_pass:  # not for a password that only guards printing or changing
+            raise LockedPdfError("This PDF is locked with a password. Upload one without a password.")
+        if doc.page_count > MAX_PAGES:
+            raise TooManyPagesError(f"This PDF has too many pages. We can read up to {MAX_PAGES:,}.")
         body = _body_size(doc)
         heading_min = body * 1.3
-        toc = [(level, title.strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
+        toc = [(level, _storable(title).strip(), page) for level, title, page in doc.get_toc(simple=True) if level == 1]
+        files = {(name, page) for _, name, page in toc if is_a_file(name)}
+        naming = {*range(1, NAMING_PAGES + 1), *(page for _, page in files)}
 
         # Collect paragraphs and heading markers in reading order.
         items: list[tuple[str, str, int]] = []  # (kind, text, page)
-        for page_index, page in enumerate(doc):
-            page_no = page_index + 1
-            buffer: list[str] = []
-            for text, size, starts_block in _page_lines(page):
-                if text == "" and starts_block:
-                    if buffer:
-                        items.append(("para", _clean("\n".join(buffer)), page_no))
-                        buffer = []
-                    continue
-                if not toc and size >= heading_min and len(text.strip()) <= 90 and not buffer:
-                    items.append(("heading", _clean(text), page_no))
-                    continue
-                buffer.append(text)
-            if buffer:
-                items.append(("para", _clean("\n".join(buffer)), page_no))
+        page_one: list[tuple[float, str]] = []
+        shown: dict[int, Page] = {}  # the pages on which a name is looked for
+        for page_no, page in enumerate(doc, 1):
+            lines = _page_lines(page)
+            if page_no in naming:
+                shown[page_no] = Page("\n".join(text for text, _, _ in lines))
+            if page_no == 1:
+                page_one = _blocks(lines, heading_min)
+            blocks = _blocks(lines, math.inf if toc else heading_min)
+            items += [("heading" if size else "para", text, page_no) for size, text in blocks]
 
         if toc:
-            items = _apply_toc(items, toc)
+            # The name of a file that its own page does not show is left out. Its section begins there all the same.
+            hidden = {(name, page) for name, page in files if page not in shown or not is_shown(name, shown[page])}
+            items = _apply_toc(items, [(level, "" if (name, page) in hidden else name, page) for level, name, page in toc])
 
         # Merge paragraphs that continue across a page break (next starts lowercase).
         merged: list[tuple[str, str, int]] = []
         for kind, text, page_no in items:
             if kind == "heading" and merged and merged[-1][0] == "heading" and merged[-1][2] == page_no:
                 # A heading that wraps onto a second line.
-                merged[-1] = ("heading", f"{merged[-1][1]} {text}", page_no)
+                merged[-1] = ("heading", f"{merged[-1][1]} {text}".strip(), page_no)
                 continue
             if (
                 kind == "para"
@@ -185,46 +243,44 @@ def parse_pdf(path: str | Path) -> ParsedSource:
                 # Title pages and tiny front matter are not a section.
                 current_paras = []
                 return
-            sec_id = f"s{len(sections) + 1}"
+            number = len(sections) + 1
+            sec_id = f"s{number}"
             section = Section(
                 id=sec_id,
-                title=current_title,
+                title=_at_most(MAX_SECTION_TITLE, current_title or f"Section {number}"),
                 page_start=current_paras[0].page,
                 page_end=current_paras[-1].page,
-                word_count=words,
+                word_count=0,
             )
             for unit in _split_units(sec_id, current_paras):
                 units.append(unit)
                 section.unit_ids.append(unit.id)
+                section.word_count += unit.word_count
             sections.append(section)
             current_paras = []
 
-        title = ""
-        author = ""
         for kind, text, page_no in merged:
-            if kind == "heading":
-                if page_no == 1 and not title and not sections:
-                    title = text
+            in_the_last_section = len(sections) == MAX_SECTIONS - 1 and current_paras
+            if kind == "heading" and not in_the_last_section:
                 flush()
                 current_title = text
                 continue
-            if page_no == 1 and not sections and _words(text) <= 8:
-                if not title:
-                    title = text
-                elif not author:
-                    author = re.sub(r"\s*\(\d{3,4}\)\s*$", "", text)
+            if not text:  # the name of a file, where no more sections are made
+                continue
             current_paras.append(Paragraph(text=text, page=page_no))
         flush()
 
         if not units:
             raise NoTextError("The PDF has no extractable body text.")
 
-        meta = doc.metadata or {}
+        titles, authors = ([_at_most(MAX_NAME, (one.get(name) or "").strip()) for one in (old or {}, doc.metadata or {})] for name in ("title", "author"))
+        first_pages = [page for page_no, page in shown.items() if page_no <= NAMING_PAGES]
         return ParsedSource(
             parser=PARSER_NAME,
             page_count=doc.page_count,
-            title=(meta.get("title") or title or path.stem).strip(),
-            author=(meta.get("author") or author).strip(),
+            # Empty when no page names one: never what the PDF hides, nor the name it is stored under.
+            title=_at_most(MAX_NAME, title_of(titles, first_pages, page_one)),
+            author=_at_most(MAX_NAME, author_of(authors, first_pages, page_one)),
             sections=sections,
             units=units,
             word_count=sum(u.word_count for u in units),
@@ -269,7 +325,7 @@ def _split_units(section_id: str, paras: list[Paragraph]) -> list[SourceUnit]:
                 section_id=section_id,
                 page_start=buf[0].page,
                 page_end=buf[-1].page,
-                word_count=_words(text),
+                word_count=_counted(text),
                 text=text,
             )
         )
@@ -293,7 +349,7 @@ def _split_units(section_id: str, paras: list[Paragraph]) -> list[SourceUnit]:
                 section_id=section_id,
                 page_start=last.page_start,
                 page_end=buf[-1].page,
-                word_count=last.word_count + _words(tail),
+                word_count=last.word_count + _counted(tail),
                 text=f"{last.text}\n\n{tail}",
             )
         )

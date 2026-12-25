@@ -1,0 +1,12 @@
+/* The free pages meter (design note step3-feed-and-key.md section 10): the count in words, and one tick for each page. */
+.root { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 420px; color: var(--app-ink); }
+.head { margin: 0; font-size: 22px; font-weight: 900; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.num { font-family: var(--app-font-num); font-weight: 400; font-size: 30px; line-height: 1; }
+.ticks { display: flex; gap: 4px; }
+.tick { flex: 1; min-width: 0; height: 14px; box-sizing: border-box; border: 2px solid var(--app-line); }
+.left { background: var(--app-ink); }
+.used { border-style: dashed; background: transparent; }
+@media (max-width: 820px) {
+  .head { font-size: 18px; }
+  .num { font-size: 24px; }
+}

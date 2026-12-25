@@ -5,7 +5,7 @@
 // At 1440x900, 390x844 and 390x664, light and dark (a fresh browser context each), it opens and checks:
 //   1. /nope, the 404, read once the app knows who this is (its button is the person's): HTTP status 404, one h1 "This page is not here.", exactly one orange control and it is a link to /, the
 //      shell around it (rail on a desktop, tab bar on a phone), no sideways scroll, targets of 44 px, text of 14 px and more
-//      (sentences 16 px and more), the focus ring (3 px solid, offset 3 px), the starburst inside the screen, no console errors.
+//      (sentences 16 px and more), the focus ring (3 px solid, offset 3 px), the starburst inside the screen, no console errors, the Content Security Policy.
 //   2. /books/000000000000000000000000, a book that does not exist: the not-found state of the book page, in the same look.
 //   3. the crash page (error.tsx): reached WITHOUT any code path of its own in the app. The one GET of the book page (/books/{id})
 //      is answered with the real response whose "sections" is a number, so the page throws while it renders and Next shows its
@@ -39,7 +39,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { errorBlock, launchChrome } from "./kit.mjs";
+import { errorBlock, launchChrome, untilClosed } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -123,11 +123,14 @@ async function openContext(w, h, { scheme, reduced = "no-preference" }) {
   const page = await ctx.newPage();
   const errors = [];
   page.on("console", (m) => {
-    if (m.type() === "error" && !/Failed to load resource|404/.test(m.text())) errors.push(m.text());
+    if (blocked(m.text()) || (m.type() === "error" && !/Failed to load resource|404/.test(m.text()))) errors.push(m.text());
   });
   page.on("pageerror", (e) => errors.push(String(e)));
   return { ctx, page, errors, hold };
 }
+
+/** Whether a console line is the browser's word that the Content Security Policy (frontend/lib/csp.ts) blocked something. */
+const blocked = (line) => /content security policy/i.test(line);
 
 const hideDev = (page) => page.addStyleTag({ content: "nextjs-portal{display:none!important}" }).catch(() => {});
 
@@ -214,7 +217,7 @@ async function checkState(page, errors, tag, theme, w, expect, file) {
   check(m.orange[0]?.text === expect.primaryText, `${tag}: the orange control is "${expect.primaryText}"`);
   if (expect.primary === "link") check(m.orange[0]?.tag === "A" && m.orange[0]?.href === expect.linkTo, `${tag}: the orange control is a link to ${expect.linkTo} (${m.orange[0]?.tag} ${m.orange[0]?.href})`);
   else check(m.orange[0]?.tag === "BUTTON", `${tag}: the orange control is a button (${m.orange[0]?.tag})`);
-  check(m.links.some((l) => l.href === "/" && /shelf/i.test(l.text)), `${tag}: a link to the shelf is there (${JSON.stringify(m.links)})`);
+  check(m.links.some((l) => l.href === "/shelf" && /shelf/i.test(l.text)), `${tag}: a link to the shelf is there (${JSON.stringify(m.links)})`);
   check(m.scrollW <= m.vw, `${tag}: no sideways page scroll (${m.scrollW} <= ${m.vw})`);
   check(m.small.length === 0, `${tag}: every link and button in the page is at least 44 px${m.small.length ? " (" + m.small.join("; ") + ")" : ""}`);
   check(m.minPx >= 14, `${tag}: no text under 14 px (smallest ${m.minPx}px "${m.minText}")`);
@@ -249,12 +252,13 @@ for (const theme of ["light", "dark"]) {
       const { ctx, page, errors } = await openContext(w, h, { scheme: theme });
       const resp = await page.goto(`${WEB}/nope`, { waitUntil: "load", timeout: 60000 });
       check(resp?.status() === 404, `${tag}: HTTP status 404 (${resp?.status()})`);
+      check(/^default-src 'none'; script-src 'self' 'nonce-/.test(resp?.headers()["content-security-policy"] ?? ""), `${tag}: it has the Content Security Policy`);
       await page.waitForSelector("h1", { timeout: 20000 });
-      // the page's words and its one button depend on who this is ("Go to my shelf" is the maker's): read it only once the app knows.
+      // the page's words and its second button depend on who this is ("Go to my shelf" is a signed-in person's): read it only once the app knows.
       // Until /auth/me has answered, the rail holds the room of its foot (data-reserve="foot"; in the page at every width)
       const known = await page.waitForFunction(() => !!document.querySelector("aside") && !document.querySelector('[data-reserve="foot"]'), null, { timeout: 20000 }).then(() => true, () => false);
       check(known, `${tag}: the app knew who this is before the page was read (the rail's foot room went)`);
-      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or deleted.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `404-${size}`);
+      await checkState(page, errors, tag, theme, w, { h1: "This page is not here.", lead: "The link may be old, or the manga was made private or removed.", primary: "link", primaryText: "Go to the feed", linkTo: "/feed" }, `404-${size}`);
       await ctx.close();
     }
 
@@ -269,7 +273,7 @@ for (const theme of ["light", "dark"]) {
         fail(`${tag}: no heading appeared`);
       }
       await page.waitForTimeout(300);
-      const m = await checkState(page, errors, tag, theme, w, { h1: "This manga is not here.", lead: "Check the link, or go to your shelf.", primary: "link", primaryText: "Go to my shelf", linkTo: "/" }, `missing-book-${size}`);
+      const m = await checkState(page, errors, tag, theme, w, { h1: "This manga is not here.", lead: "Check the link, or go to your shelf.", primary: "link", primaryText: "Go to my shelf", linkTo: "/shelf" }, `missing-book-${size}`);
       check(!/Loading/.test(m.text), `${tag}: no loading words are left (${m.text.slice(0, 80)})`);
       await ctx.close();
     }
@@ -279,13 +283,13 @@ for (const theme of ["light", "dark"]) {
       const tag = `crash ${w}x${h} ${theme}`;
       const { ctx, page, errors } = await openContext(w, h, { scheme: theme });
       let bent = 0;
-      await ctx.route(new RegExp(`^${API.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/books/[0-9a-f]{24}$`), async (route) => {
+      await ctx.route(new RegExp(`^${API.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}/books/[0-9a-f]{24}$`), untilClosed(async (route) => {
         if (route.request().method() !== "GET") return route.fallback();
         const real = await route.fetch();
         const body = await real.json();
         bent++;
         return route.fulfill({ response: real, json: { ...body, sections: 5 } });
-      });
+      }));
       await page.goto(`${WEB}/books/1299c0bd0f84fc7722eeb820`, { waitUntil: "load", timeout: 60000 });
       let reached = true;
       try {
@@ -300,6 +304,7 @@ for (const theme of ["light", "dark"]) {
         check(/If it keeps happening, it’s on our side\./.test(m.text) && !/TypeError|\bat \w+ \(|sections/.test(m.text), `${tag}: the quiet line is there and no error text or stack is on the page (${m.text.slice(-120)})`);
         check(m.links.some((l) => /issues\/new/.test(l.href)), `${tag}: the report link is kept`);
         info(`${tag}: console errors while it crashed: ${errors.length}`);
+        check(!errors.some(blocked), `${tag}: the policy blocked nothing on it${errorBlock(errors.filter(blocked))}`);
       }
       await ctx.close();
     }
@@ -522,7 +527,7 @@ for (const theme of ["light", "dark"]) {
         name: "shelf", w, h, theme, reduced, expectH1: null, keeps: "button[data-lamp]",
         show: async (page, hold) => {
           hold.start({ api: true });
-          await page.goto(`${WEB}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+          await page.goto(`${WEB}/shelf`, { waitUntil: "domcontentloaded", timeout: 60000 });
         },
         done: async (page) => page.waitForFunction(() => document.querySelector("main h1") && !document.querySelector('main[aria-busy="true"]'), null, { timeout: 25000 }),
       });

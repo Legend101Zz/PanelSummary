@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import { useId } from "react";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { DotsIcon } from "./icons";
 import { cx } from "./cx";
 import styles from "./Button.module.css";
@@ -22,6 +23,8 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   accessibleName?: string;
   /** Renders a link (an anchor) that looks like the button. */
   href?: string;
+  /** Links only. false: the page behind the link is not fetched before it is pressed (the link would tell the server what is on the screen). */
+  prefetch?: false;
   iconStart?: ReactNode;
   iconEnd?: ReactNode;
   /** Busy: three still dots before the label (the label is a verb such as "Starting"). The button is off. */
@@ -48,6 +51,7 @@ export function Button({
   children,
   accessibleName,
   href,
+  prefetch,
   iconStart,
   iconEnd,
   loading = false,
@@ -73,7 +77,7 @@ export function Button({
   let el: ReactElement;
   if (href && !off) {
     el = (
-      <Link href={href} className={cls} aria-label={accessibleName} aria-current={ariaCurrent} {...dataAttributes(rest)}>
+      <Link href={href} prefetch={prefetch ?? fetchAhead(href)} className={cls} aria-label={accessibleName} aria-current={ariaCurrent} {...dataAttributes(rest)}>
         {inner}
       </Link>
     );

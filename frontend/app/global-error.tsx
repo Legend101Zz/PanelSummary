@@ -96,7 +96,7 @@ export default function GlobalError({ error }: { error: Error & { digest?: strin
                 </svg>
                 <span>Reload</span>
               </button>
-              <a href="/" className="ge-btn">
+              <a href="/shelf" className="ge-btn">
                 <svg {...ICON}>
                   <path d="M5 4v15M10 4v15M14.5 5l4 14M3 20h18" />
                 </svg>

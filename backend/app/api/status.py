@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends
 from app import APP_VERSION, access
 from app.access import current_user
 from app.documents import RunnerHeartbeat, User, utcnow
+from app.free_pages import day_totals, utc_day
 from app.settings import Settings, get_settings
 
 router = APIRouter()
@@ -69,8 +70,9 @@ def _limits(settings: Settings) -> dict:
 @router.get("/status")
 async def status(user: Optional[User] = Depends(current_user)) -> dict:
     """The route stays open (the landing and the upload screen quote the limits), but only the site owner gets the
-    server's inside: the version, the runner, the worker (and whether it has a key) and the model names. Everyone else
-    gets what their screens need, marked ``reduced`` like the reduced reader views, and the worker is not asked."""
+    server's inside: the version, the runner, the worker (and whether it has a key), the model names and what free runs
+    cost today. Everyone else gets what their screens need, marked ``reduced`` like the reduced reader views, and the
+    worker is not asked."""
     settings = get_settings()
     if not access.is_site_owner(user):
         return {
@@ -92,4 +94,5 @@ async def status(user: Optional[User] = Depends(current_user)) -> dict:
         ],
         "limits": _limits(settings),
         "plan_review_default": settings.plan_review_default,
+        "free_today": await day_totals(utc_day(utcnow())),
     }

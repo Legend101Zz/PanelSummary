@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, deleteAccount, getMe, listBooks, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, closeReport, deleteAccount, generateEdition, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -20,8 +20,9 @@ describe("the API client sends the session", () => {
     await listBooks();
     await listBooks("mine");
     await listBooks("public");
+    await listBooks("saved");
     const urls = fetchMock.mock.calls.map((c) => (c as unknown as [string])[0]);
-    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`]);
+    expect(urls).toEqual([`${API_URL}/books`, `${API_URL}/books`, `${API_URL}/books?scope=public`, `${API_URL}/books?scope=saved`]);
   });
 
   it("setVisibility posts the choice for one book", async () => {
@@ -66,11 +67,84 @@ describe("the API client sends the session", () => {
   });
 });
 
+describe("the feed", () => {
+  it("asks for the top, for a book, or for what comes after an answer", async () => {
+    const fetchMock = vi.fn(async () => answer({ items: [], next_cursor: null, has_newer: false }));
+    vi.stubGlobal("fetch", fetchMock);
+    await getFeed();
+    await getFeed({ start: "b1" });
+    await getFeed({ cursor: "a+b/c=" });
+    expect(fetchMock.mock.calls.map((c) => (c as unknown as [string])[0])).toEqual([`${API_URL}/feed`, `${API_URL}/feed?start=b1`, `${API_URL}/feed?cursor=a%2Bb%2Fc%3D`]);
+  });
+});
+
+describe("the pages that are kept", () => {
+  it("are asked for once, and only the last ones are kept: a long feed does not fill the memory", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => (asked.push(url), answer({ page_number: 1, status: "accepted", svg: "<svg/>" })));
+    for (let i = 0; i < PAGES_KEPT; i++) await loadPage(`e${i}`, 1);
+    await loadPage("e0", 1); // asked for again: it is the newest one now
+    expect(asked).toHaveLength(PAGES_KEPT);
+    expect(loadedPage("e0", 1)?.svg).toBe("<svg/>");
+    await loadPage("one more", 1);
+    expect([loadedPage("e0", 1) !== null, loadedPage("e1", 1), loadedPage("e2", 1) !== null]).toEqual([true, null, true]);
+    await loadPage("e1", 1);
+    expect(asked).toHaveLength(PAGES_KEPT + 2);
+  });
+  it("a page that is not drawn is asked for again", async () => {
+    vi.stubGlobal("fetch", async () => answer({ page_number: 1, status: "pending", svg: null }));
+    await loadPage("waiting", 1);
+    expect(loadedPage("waiting", 1)).toBeNull();
+  });
+});
+
 describe("signInUrl", () => {
   it("encodes the page to come back to", () => {
     expect(signInUrl("/books/a?x=1")).toBe(`${API_URL}/auth/google/start?next=%2Fbooks%2Fa%3Fx%3D1`);
     expect(signInUrl("/")).toBe(`${API_URL}/auth/google/start?next=%2F`);
     expect(signInUrl("/books/a?x=1").startsWith(`${API_URL}/auth/google/start?next=`)).toBe(true);
+  });
+});
+
+describe("saveBook", () => {
+  it.each([true, false])("tells the server what is wanted (%s) and gives what it says", async (saved) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ saved }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(saveBook("b1", saved)).resolves.toEqual({ saved });
+    expect(fetchMock.mock.calls[0][0]).toBe(`${API_URL}/books/b1/save`);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "POST", body: JSON.stringify({ saved }) });
+  });
+});
+
+describe("reports", () => {
+  it.each([
+    ["a report has the reason and the words, and nothing about who sends it", () => reportBook("b1", "copyright", "It is in the shops."), "/books/b1/report", { reason: "copyright", note: "It is in the shops." }],
+    ["hide", () => setHidden("b1", true), "/books/b1/hidden", { hidden: true }],
+    ["show again", () => setHidden("b1", false), "/books/b1/hidden", { hidden: false }],
+    ["nothing wrong: with the newest report that was read", () => closeReport("b1", "2026-12-22T10:00:00.123000+00:00"), "/reports/b1/close", { last_at: "2026-12-22T10:00:00.123000+00:00" }],
+  ])("%s", async (_, send, path, body) => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    await send();
+    expect(fetchMock.mock.calls).toHaveLength(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect([url, init.method, init.body && JSON.parse(String(init.body))]).toEqual([`${API_URL}${path}`, "POST", body]);
+  });
+  it("the site owner's list is a plain read", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer([]));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await getReports()).toEqual([]);
+    expect([fetchMock.mock.calls[0][0], fetchMock.mock.calls[0][1].method]).toEqual([`${API_URL}/reports`, undefined]);
+  });
+});
+
+describe("leaving takes a save that waits with it", () => {
+  it.each([["signOut", () => signOut()], ["deleteAccount", () => deleteAccount("sample")]])("%s, also when its answer is lost", async (_name, leave) => {
+    const data: Record<string, string> = { "ps:pending-save": "x" };
+    vi.stubGlobal("sessionStorage", { removeItem: (k: string) => void delete data[k] });
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("no network"))));
+    await expect(leave()).rejects.toBeTruthy();
+    expect(data).toEqual({});
   });
 });
 
@@ -100,5 +174,124 @@ describe("leaving forgets the remembered view", () => {
     vi.stubGlobal("fetch", vi.fn(async () => answer({ ok: true })));
     await deleteAccount("sample");
     expect("ps-view" in store.data).toBe(false);
+  });
+});
+
+describe("no request waits for ever", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const OFFLINE = "Can't reach PanelSummary. Try again in a minute.";
+  const aborted = () => new DOMException("aborted", "AbortError");
+  /** A server that never answers: like fetch, it gives up only when the signal says so. */
+  const silent = () =>
+    vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(aborted()))));
+  /** Watches a promise without waiting for it: `end` stays null while it is open. */
+  const watch = (p: Promise<unknown>) => {
+    const seen: { end: unknown } = { end: null };
+    p.then(
+      (v) => (seen.end = { value: v }),
+      (e) => (seen.end = e),
+    );
+    return seen;
+  };
+
+  it("the limits are 20 s to read and 30 s to write", () => {
+    expect([READ_LIMIT_MS, WRITE_LIMIT_MS]).toEqual([20_000, 30_000]);
+  });
+
+  it.each([
+    ["a GET", () => listBooks(), 20_000],
+    ["a POST", () => setVisibility("b1", "private"), 30_000],
+    ["a report, whose dialog stays open meanwhile", () => reportBook("b1", "other", ""), 12_000],
+    ["deleting the account", () => deleteAccount("sample"), 120_000],
+  ])("%s that gets no answer ends as offline at its limit, not before", async (_name, call, limit) => {
+    vi.useFakeTimers();
+    const fetchMock = silent();
+    vi.stubGlobal("fetch", fetchMock);
+    const seen = watch(call());
+    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
+    await vi.advanceTimersByTimeAsync(limit - 1);
+    expect(seen.end).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.end).toBeInstanceOf(ApiError);
+    expect(seen.end).toMatchObject({ status: 0, message: OFFLINE });
+  });
+
+  it("an estimate that never answers ends as one that failed (null) at the limit of a read: the page then says what it knows", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", silent());
+    const seen = watch(getPreflight("b1", { section_ids: ["s1"] }));
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS - 1);
+    expect(seen.end).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.end).toEqual({ value: null });
+  });
+
+  /** An answer whose headers came and whose body never does. */
+  const halfAnswer = (status: number) =>
+    vi.fn(async (_url: string, init: RequestInit) => ({
+      ok: status < 400,
+      status,
+      json: () => new Promise((_resolve, reject) => init.signal!.addEventListener("abort", () => reject(aborted()))),
+    }));
+
+  it("the limit covers reading a good answer's body too", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", halfAnswer(200));
+    const seen = watch(listBooks());
+    await vi.advanceTimersByTimeAsync(READ_LIMIT_MS);
+    expect(seen.end).toMatchObject({ status: 0, message: OFFLINE });
+  });
+
+  it.each([404, 409, 422])("a %i whose body never comes keeps its status and its sentence", async (status) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", halfAnswer(status));
+    const seen = watch(setVisibility("b1", "private"));
+    await vi.advanceTimersByTimeAsync(WRITE_LIMIT_MS);
+    expect(seen.end).toMatchObject({ status, message: `The server answered ${status}` });
+  });
+
+  it("leaves no timer behind, after an answer, a refusal or no server", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => answer([])));
+    await listBooks();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ detail: "no" }, 409)));
+    await expect(listBooks()).rejects.toMatchObject({ status: 409 });
+    expect(vi.getTimerCount()).toBe(0);
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("down"))));
+    await expect(listBooks()).rejects.toMatchObject({ status: 0 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("who pays: the lane and the model go with a paid request, and never a key", () => {
+  const own = { lane: "own_key", pair: "minimax-flash" } as const;
+  const sent = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map(([url, init]) => [String(url).slice(API_URL.length), init.body === undefined ? undefined : JSON.parse(init.body)]);
+
+  it("with a start and with every way on; without a word about it the request is as it was", async () => {
+    const fetchMock = vi.fn(async () => answer({ edition: {}, job: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    await generateEdition("b1", { section_ids: ["s1"], ...own });
+    await resumeEdition("e1", own);
+    await approvePlan("e1", own);
+    await redrawPage("e1", 3, own);
+    await resumeEdition("e1");
+    expect(sent(fetchMock)).toEqual([
+      ["/books/b1/editions", { section_ids: ["s1"], ...own }],
+      ["/editions/e1/resume", own],
+      ["/editions/e1/approve-plan", own],
+      ["/editions/e1/pages/3/redraw", own],
+      ["/editions/e1/resume", undefined],
+    ]);
+  });
+
+  it("the estimate of a next part says which part it comes after", async () => {
+    const fetchMock = vi.fn(async () => answer({}));
+    vi.stubGlobal("fetch", fetchMock);
+    await getPreflight("b1", { section_ids: ["s2", "s3"] }, "e1");
+    await getPreflight("b1", { pdf_page_from: 1, pdf_page_to: 4 });
+    await getPreflight("b1");
+    expect(sent(fetchMock).map(([url]) => url)).toEqual(["/books/b1/preflight?section_ids=s2,s3&continue_from=e1", "/books/b1/preflight?page_from=1&page_to=4", "/books/b1/preflight"]);
   });
 });

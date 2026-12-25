@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import PositiveInt, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     db_name: str = "panelsummary"
     storage_dir: str = str(REPO_ROOT / "storage")
     max_pdf_size_mb: int = 60
+    uploads_per_day: int = 5  # books a person may add in one UTC day; the site owner has no limit
+    # With less free room than this no upload is taken, and with less than twice this no page picture of a book is kept.
+    min_free_disk_gb: float = 5.0
 
     # --- v0.1 size limits (D19). Generate refuses a book above either limit; upload stays open.
     # Evidence: the largest book run end to end has 68 PDF pages and 16,159 words.
@@ -46,6 +49,22 @@ class Settings(BaseSettings):
     web_origin: str = "http://localhost:3100"
     owner_email: str = ""  # the one address that signs in as the owner (case-insensitive); empty = nobody
     signup_mode: Literal["owner", "open"] = "owner"  # "owner": only the owner may sign up; "open": anyone
+    # Who may make manga: "owner": only the site owner; "open": every signed-in person, on their own manga. A member's
+    # run is made in the free lane. The job runner claims a free run only while this is "open".
+    making: Literal["owner", "open"] = "owner"
+    # Free pages: a member's runs on the site's own key. The site owner has none of these limits.
+    free_pages_per_account: int = 10  # accepted pages, for life
+    free_runs_per_day: int = 1  # free runs a person may start in one UTC day
+    free_goes_on_per_day: int = 5  # how often a person may resume or redraw with free pages in one UTC day
+    free_daily_usd: float = 10.0  # what all free runs together may cost in one UTC day; 0 closes the free lane
+    own_key_starts_per_day: int = 10  # how often a person may start or go on with their own model key in one UTC day
+    # A person's own model key: who may draw with one (app/relay.py). "off": nobody; "owner": only the site owner; "open": every
+    # signed-in person. They stay closed when the API was not started by `python -m app.serve` (app/main.py).
+    own_key: Literal["off", "owner", "open"] = "off"
+    relay_tab_wait_seconds: float = 8.0  # how long a call waits for a tab
+    relay_ack_seconds: float = 5.0  # how long a tab may take to say that it has a call
+    relay_silence_seconds: float = 300.0  # how long a tab may say nothing in the middle of one
+    relay_max_concurrency: PositiveInt = 4  # how many calls the worker takes at once on own keys: the number it is given itself
     cookie_secure: bool = True  # the session cookie is Secure; local development turns it off
     api_docs: bool = False  # serve /docs and /openapi.json
 

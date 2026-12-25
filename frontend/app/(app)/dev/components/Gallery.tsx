@@ -18,6 +18,7 @@ import {
   Card,
   ChapterLabel,
   Checkbox,
+  ChoiceCard,
   Disclosure,
   DropZone,
   DropZoneError,
@@ -30,6 +31,7 @@ import {
   OfflineBanner,
   PageFrame,
   PaidButton,
+  RadioList,
   ResultLine,
   SegmentedControl,
   Sfx,
@@ -205,6 +207,7 @@ export function Gallery() {
   const [checked, setChecked] = useState(true);
   const [beats, setBeats] = useState(false);
   const [mode, setMode] = useState("page");
+  const [card, setCard] = useState<"ours" | "own">("own");
 
   return (
     <main id="main" className={styles.main}>
@@ -260,7 +263,7 @@ export function Gallery() {
           <TextLink href="/dev/components">See progress</TextLink>
           <TextLink href="/dev/components" kind="nav" current>My shelf</TextLink>
           <TextLink href="/dev/components" kind="nav">Settings</TextLink>
-          <TextLink href="/" kind="back">My shelf</TextLink>
+          <TextLink href="/shelf" kind="back">My shelf</TextLink>
           <TextLink href="/settings" kind="secondary">Settings / About</TextLink>
         </div>
         <div className={styles.row}>
@@ -275,7 +278,7 @@ export function Gallery() {
         </div>
       </Section>
 
-      <Section n={4} title="Choices" note="The switch: sky when on, the knob moves right and turns ink, and the word On or Off sits beside it. Checkbox rows: tap anywhere; checked is an ink box, a sky tint and bold. The segmented control: the chosen option is ink with a tick; an option that cannot be chosen gives its reason.">
+      <Section n={4} title="Choices" note="The switch: sky when on, the knob moves right and turns ink, and the word On or Off sits beside it. Checkbox rows: tap anywhere; checked is an ink box, a sky tint and bold. The segmented control: the chosen option is ink with a tick; an option that cannot be chosen gives its reason. The big cards: the chosen one has a dot, a tint and a hard shadow.">
         <div className={`${styles.grid} ${styles.g3}`}>
           <div className={styles.stack}>
             <Switch label="Show page beats" checked={beats} onChange={(e) => setBeats(e.target.checked)} />
@@ -290,6 +293,7 @@ export function Gallery() {
           </ul>
           <div className={styles.col}>
             <SegmentedControl name="theme-demo" legend="Theme" value={pref} onChange={setPref} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }, { value: "system", label: "Use the system setting" }]} />
+            <RadioList name="theme-rows" legend="Theme, as rows" value={pref} onChange={setPref} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }, { value: "system", label: "Use the system setting" }]} />
             <SegmentedControl name="mode-demo" legend="Reading mode" value={mode} onChange={setMode} options={[{ value: "page", label: <><I.PageIcon size={18} />Page</> }, { value: "panels", label: <><I.PanelsIcon size={18} />Panels</> }]} />
             <SegmentedControl
               name="seg-demo"
@@ -302,6 +306,13 @@ export function Gallery() {
                 { value: "range", label: "PDF pages" },
               ]}
             />
+          </div>
+          <div className={styles.col}>
+            {(["ours", "own"] as const).map((v) => (
+              <ChoiceCard key={v} name="card-demo" value={v} checked={card === v} onChange={() => setCard(v)} icon={v === "ours" ? <I.TicketIcon /> : <I.KeyIcon />} title={v === "ours" ? "Free pages" : "My own key"}>
+                {v === "ours" ? "6 of 10 left. Drawn with our key. Nothing to set up." : "Your provider bills you. The key stays in this browser."}
+              </ChoiceCard>
+            ))}
           </div>
         </div>
       </Section>

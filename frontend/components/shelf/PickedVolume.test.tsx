@@ -95,8 +95,9 @@ describe("PickedVolume", () => {
     expect(unescape(render(BOOKS.unreadable))).toContain(">Couldn’t read PDF<");
     expect(render(BOOKS.notDrawn)).toContain(">Not drawn yet<");
     for (const key of ["short", "drawing", "stopped", "notDrawn"]) expect(unescape(render(BOOKS[key]))).toContain(volumeLine(BOOKS[key]));
-    // the unreadable line names the file in bold
-    expect(unescape(render(BOOKS.unreadable))).toContain("We found no text to read in <b>jataka tales scan</b>. Try a PDF with selectable text.");
+    // the unreadable line is the server's reason, as one line with no name pulled out of it
+    const locked = "This PDF is locked with a password. Upload one without a password.";
+    expect(unescape(render({ ...BOOKS.unreadable, error: locked }))).toContain(`>${locked}</p>`);
   });
 
   it("drawing and stopped show the progress grid as a picture with words", () => {
@@ -119,6 +120,15 @@ describe("PickedVolume", () => {
     expect(render(BOOKS.notDrawn)).toContain(">Not drawn yet<");
     const html = render(BOOKS.unreadable);
     expect(html).toContain(">?!<");
+  });
+
+  it("the phone sheet gives a shadow to the buttons that have an edge, and none to Remove from my shelf", () => {
+    const css = readFileSync(new URL("./pickup.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(css).toMatch(/\.actions > \.plain \{ box-shadow: none; \}/);
+    expect(css.indexOf(".actions > .plain")).toBeGreaterThan(css.indexOf(".actions > .act { width: 100%"));
+    const button = render({ ...BOOKS.finished, saved: true, mine: false }).match(/<button[^>]*>(?:(?!<\/button>).)*Remove from my shelf/)?.[0] ?? "";
+    expect(button).toMatch(/class="[^"]*plain/);
+    expect(render(BOOKS.finished)).not.toMatch(/class="[^"]*plain/);
   });
 
   it("nothing in the dialog is orange but the primary button (the cover takes the spine colour)", () => {
@@ -279,11 +289,11 @@ describe("Keep private on the picked-up volume", () => {
     for (const key of ["finished", "short"]) {
       const html = unescape(render(BOOKS[key]));
       expect(html).toContain("Keep private");
-      expect(keepLine(html)).toBe("Public, anyone with the link can read it");
+      expect(keepLine(html)).toBe("Public, anyone can read it. Public manga show in the feed with your handle.");
       expect(html).toContain('role="switch"');
     }
     const priv = unescape(render({ ...BOOKS.finished, visibility: "private" }));
-    expect(keepLine(priv)).toBe("Private, only you see it");
+    expect(keepLine(priv)).toBe("Private, only you and the site owner can see it");
   });
 
   it("is not in the first action's group: the primary action stays the first thing to take focus", () => {
@@ -293,7 +303,37 @@ describe("Keep private on the picked-up volume", () => {
     expect(actions).not.toContain('role="switch"');
   });
 
-  it("is not offered while drawing, when stopped, when unreadable, or when not drawn", () => {
-    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) expect(render(BOOKS[key])).not.toContain("Keep private");
+  it("is offered to the maker in every other state too, under the actions, and to no reader", () => {
+    for (const key of ["drawing", "stopped", "unreadable", "notDrawn"]) {
+      const html = unescape(render(BOOKS[key]));
+      expect(keepLine(html), key).toBe("Public, anyone can read it. Public manga show in the feed with your handle.");
+      expect(html.indexOf("data-actions"), key).toBeLessThan(html.indexOf("data-keep-private"));
+      expect(render(asReader(BOOKS[key])), key).not.toContain("Keep private");
+    }
+  });
+});
+
+describe("PickedVolume: a member's free manga", () => {
+  it("in line: the badge and the line say it waits, and no page is marked as being drawn", () => {
+    const html = render(book({ id: "wait" }, edition("drawing", 10, 3, { lane: "free", queue: { ahead: 1, closed: false } })));
+    expect(html).toContain("In line: 1 book ahead of yours. 3 of 10 pages drawn.");
+    expect(html).toContain("In line</");
+    expect(html).not.toMatch(/Drawing now|Getting ready to draw/);
+    const cells = (h: string) => (h.match(/class="[^"]*_now_[^"]*"/g) ?? []).length;
+    expect(cells(html)).toBe(0);
+    expect(cells(render(book({ id: "run" }, edition("drawing", 10, 3, { lane: "free", queue: null }))))).toBe(1);
+  });
+  it("stopped, and the server would refuse to go on: Book page, no Resume drawing and no room for its line", () => {
+    const html = render(book({ id: "out" }, edition("failed", 10, 4, { provider_stop: { code: "FREE_PAGES_OUT" }, go_on: { can_start: false, code: "FREE_PAGES_OUT", message: "", resets_at: null } })));
+    expect(links(html)).toEqual([["/books/out", "Book page"]]);
+    expect(html).not.toContain("Resume drawing");
+    expect(html).toContain("Your free pages ran out. 4 of 10 pages drawn.");
+  });
+
+  it("has the site owner's word in its place when they hid the manga: one sentence, and no switch", () => {
+    const html = unescape(render({ ...BOOKS.finished, visibility: "private", hidden: true }));
+    expect(html).not.toContain('role="switch"');
+    expect(html.replace(/<[^>]+>/g, "")).toContain("The site owner hid this manga. Only you and the site owner can see it.");
+    expect(html.indexOf("data-actions")).toBeLessThan(html.indexOf("The site owner hid"));
   });
 });

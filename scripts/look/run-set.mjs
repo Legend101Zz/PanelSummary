@@ -4,13 +4,13 @@
 //   node scripts/look/run-set.mjs [--only shots,reader,...] [--jobs 2] [--out <dir>]
 //
 //   --only   the checks to run, by name (default: all; `--only list` prints the names, "(alone)" after a check that runs alone); they run in
-//            the order of the list below
+//            the order of the list below. `book` names every check that runs book-check.mjs, alone or beside other names
 //   --jobs   how many checks that only read may run at once (1 to 8, default 2)
 //   --out    where each check's output goes, as <out>/<name>.txt (default: a new folder in the temp dir); pictures go under <out>/pictures/
 //
 // What may run together. Every check below is a command line of its own (the commands the gate was run with). A check that only READS the
-// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely)
-// or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
+// fixture database, in the same seed state, runs beside others up to --jobs. A check that reseeds, lets a write through (`upload-send`), reads the page frame by frame (`slide-choose`: lost frames fail it falsely),
+// measures swipes (`feed`) or opens the file chooser (`upload`: beside others the chooser did not open), runs alone: nothing else runs while it does. The run seeds the state a check needs before it starts, never while another check runs.
 // Each check has a time limit; one that is still running then is killed and is a FAIL. Each check's output is read for its result line: a
 // check that printed none, or ran zero checks, or exited with another code than 0 is a FAIL. A check that fails while others were running is
 // run once more alone: the summary line says both results, the summary lists such reruns, and it counts as a FAIL only if it fails alone too.
@@ -20,15 +20,15 @@
 // The run always ends on the plain `done` seed (also on a signal; a check that is stopped is asked to end first, so no seed is left running, and
 // the database is on `done` only when the check that left it there passed), and its last line is `RUN-SET END pass` or `RUN-SET END fail`; the exit
 // code is 1 on any FAIL. Safety: this script opens no page itself; every check keeps its own rule that aborts requests that write, and the
-// exceptions are the ones README.md lists ("The safety rule"; `upload-send` is the one that lets the upload through, and runs only when
-// named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
+// exceptions are the ones README.md lists ("The safety rule"; `upload-send` and `journey` are the ones that let writes through, and run only
+// when named). The second stack: set LOOK_URL, LOOK_API and SEED_MONGODB_URL (README.md).
 import { spawn } from "node:child_process";
 import { appendFileSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { endSeeds, seedFixture } from "./kit.mjs";
-import { SHIFT_PAGES, endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, stateAfter, summarize, summaryLine } from "./lib.mjs";
+import { CHECK_GROUPS, SHIFT_PAGES, endGroup, firstFailLine, nextStep, parseJobs, readResult, seedTargetProblem, selectChecks, stateAfter, summarize, summaryLine } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const H = "1299c0bd0f84fc7722eeb820"; // Happy Prince
@@ -36,8 +36,8 @@ const C = "fa51abc2f62e287bf07874c3"; // Civil Disobedience
 const READING = "bdb96b664a9ad530bf66e4fb";
 const MIN = 60_000; // milliseconds
 
-/** The seeds a check can need: the plain `done` state, and `done` with the two visitor books. */
-const SEEDS = { done: ["--state", "done"], visitor: ["--state", "done", "--with-visitor-books"] };
+/** The seeds a check can need: the plain `done` state, `done` with something saved from the feed, and that with the two visitor books. */
+const SEEDS = { done: ["--state", "done"], saves: ["--state", "done", "--with-saves"], visitor: ["--state", "done", "--with-visitor-books", "--with-saves"] };
 
 /**
  * Every check, in the order they run. { name, args (after `node scripts/look/`; "{out}" is this check's picture folder), seed, exclusive, limit,
@@ -68,22 +68,34 @@ export const CHECKS = [
   { name: "bc-partial", args: ["book-check.mjs", "bc-partial", H, "--expect", "partial"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "bc-before", args: ["book-check.mjs", "bc-before", C, "--expect", "before"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "bc-choose", args: ["book-check.mjs", "bc-choose", C, "--expect", "choose", "--choose"], seed: "done", exclusive: false, limit: 15 * MIN },
+  // a member's page with free pages: the fixture's book under a member's answers (the words, case by case, are in press-check.mjs --only free)
+  ...[["before", C, "before"], ["one-a-day", C, "before"], ["ink-pages", C, "ink"], ["ink-day", C, "ink"], ["line", H, "queued"], ["line-closed", H, "queued"], ["ran-out", H, "stopped"], ["day-cap", H, "stopped"]].map(([state, book, expect]) => ({
+    name: `bc-member-${state}`, args: ["book-check.mjs", `bc-member-${state}`, book, "--member", state, "--expect", expect], seed: "done", exclusive: false, limit: 15 * MIN,
+  })),
   { name: "line-choose", args: ["book-check.mjs", "line-choose", C, "--expect", "choose", "--choose", "--line"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "line-nolimits", args: ["book-check.mjs", "line-nolimits", C, "--expect", "choose", "--choose", "--no-limits", "--line"], seed: "done", exclusive: false, limit: 15 * MIN },
   // reads the page frame by frame: frames lost on a busy machine fail it falsely, so nothing runs beside it (it reseeds nothing)
   { name: "slide-choose", args: ["book-check.mjs", "slide-choose", C, "--expect", "choose", "--choose", "--slide"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "pickup", args: ["pickup-check.mjs", "pickup", `${H},${C}`], seed: "done", exclusive: false, limit: 15 * MIN },
+  // the volume a member saved from the feed, on the shelf's second row
+  { name: "pickup-saved", args: ["pickup-check.mjs", "pickup-saved", H, "--as", "member", "--saved"], seed: "saves", exclusive: false, limit: 15 * MIN },
   // runs alone: beside other checks its Enter on "Choose a PDF" did not open the file chooser (both PR B full runs), and it passed alone each time
   { name: "upload", args: ["upload-check.mjs", "upload"], seed: "done", exclusive: true, limit: 15 * MIN },
   { name: "reader", args: ["reader-check.mjs", "reader", H], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "account", args: ["account-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  // the script answers every write itself, or drops it
+  { name: "answers", args: ["answers-check.mjs", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
   { name: "settings", args: ["settings-check.mjs", "settings"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "errors", args: ["errors-check.mjs", "errors"], seed: "done", exclusive: false, limit: 15 * MIN },
   { name: "visitor", args: ["visitor-check.mjs", "--out", "{out}"], seed: "visitor", exclusive: false, limit: 20 * MIN },
   // the shelf in Chrome (WebKit is run by hand: it needs the browser download, see README.md)
-  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "done", exclusive: false, limit: 20 * MIN },
+  { name: "shelf", args: ["shelf-check.mjs", "--require-lamp", "--out", "{out}"], seed: "saves", exclusive: false, limit: 40 * MIN },
+  // runs alone: it measures swipes and motion
+  { name: "feed", args: ["feed-check.mjs", "--out", "{out}"], seed: "done", exclusive: true, limit: 20 * MIN },
   // fakes every API answer in the browser: it needs only the web server, no database state (seed "none": nothing is seeded for it)
   { name: "press", args: ["press-check.mjs", "--out", "{out}"], seed: "none", exclusive: false, limit: 15 * MIN },
+  // a new member's whole way with the replay worker: it lets that way's writes through and needs a stack with MAKING=open (README.md)
+  { name: "journey", args: ["journey-check.mjs", "--out", "{out}"], seed: "own", exclusive: true, writes: true, leaves: "done", limit: 60 * MIN, optional: true },
   { name: "upload-send", args: ["upload-check.mjs", "upload-send", "--upload"], seed: "done", exclusive: true, writes: true, limit: 20 * MIN, optional: true },
 ];
 
@@ -107,13 +119,14 @@ const option = (name) => {
 };
 if (option("only") === "list") {
   console.log(CHECKS.map((c) => `${c.name}${c.exclusive ? " (alone)" : ""}${c.optional ? " (only when named)" : ""}`).join("\n"));
+  console.log(Object.entries(CHECK_GROUPS).map(([name, script]) => `${name} (every check of ${script})`).join("\n"));
   process.exit(0);
 }
 const JOBS = parseJobs(option("jobs"), 2);
 if (typeof JOBS === "string") stopLine(`run-set: ${JOBS}`);
 const named = option("only") === null ? null : option("only").split(",").map((x) => x.trim()).filter(Boolean);
-if (named) for (const n of named) if (!CHECKS.some((c) => c.name === n)) stopLine(`run-set: --only knows ${CHECKS.map((c) => c.name).join(", ")}, not "${n}".`);
-const chosen = CHECKS.filter((c) => (named ? named.includes(c.name) : !c.optional));
+const { chosen, unknown } = selectChecks(CHECKS, named);
+if (unknown !== null) stopLine(`run-set: --only knows ${[...CHECKS.map((c) => c.name), ...Object.keys(CHECK_GROUPS)].join(", ")}, not "${unknown}".`);
 if (!chosen.length) stopLine("run-set: --only names no check.");
 const needsSeed = chosen.some((c) => c.seed !== "none"); // `--only press` needs no database
 if (needsSeed && !process.env.SEED_BOOKS_DIR) stopLine("run-set: set SEED_BOOKS_DIR to the folder that holds the three fixture PDFs (see README.md).");
@@ -178,7 +191,7 @@ let signalCode = 0;
 
 async function seedState(state) {
   touched = true;
-  const label = state === "done" ? "done" : "done --with-visitor-books";
+  const label = SEEDS[state].slice(1).join(" ");
   const seconds = await seedFixture(ROOT, SEEDS[state], { label });
   seedNow = state;
   note(`seeded ${label} (${Math.round(seconds)} s)`);

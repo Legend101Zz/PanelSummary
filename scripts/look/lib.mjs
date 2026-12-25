@@ -8,8 +8,9 @@ export const SHIFT_PAGES = ["shelf", "welcome", "book", "reader", "upload", "set
 /**
  * The book page's own height in one row of shift-check, from the row's two measured loads ({ gap, gen } each: gap is null when the load
  * found no .top, gen is null when it never drew "Generate manga"). Each load must have what the row measures: a row fails when EITHER load
- * lacks it, not only when both do. Only the private book's rows for a guest and a member (the not-found screen) may have no .top; only the
- * owner's not-drawn row needs "Generate manga". The worse load counts. Returns { gap, genMove, gapMissing, genMissing, gapBad, genBad }.
+ * lacks it, not only when both do. Only the private and the
+ * not-drawn book's rows for a guest and a member (the not-found screen) may have no .top; only the
+ * owner's not-drawn row and the writer's free-ready one need "Generate manga". The worse load counts. Returns { gap, genMove, gapMissing, genMissing, gapBad, genBad }.
  */
 export function bookHeightVerdict(loads, { state, who, gapMax, genMax }) {
   const known = (x) => x !== null && x !== undefined;
@@ -17,9 +18,19 @@ export function bookHeightVerdict(loads, { state, who, gapMax, genMax }) {
   const moves = loads.map((l) => l.gen?.move).filter(known);
   const gap = gaps.length ? Math.max(...gaps) : null;
   const genMove = moves.length ? Math.max(...moves) : null;
-  const gapMissing = !(state === "private" && who !== "owner") && gaps.length < loads.length;
-  const genMissing = state === "not-drawn" && who === "owner" && moves.length < loads.length;
+  const gapMissing = !((state === "private" || state === "not-drawn") && who !== "owner") && gaps.length < loads.length;
+  const genMissing = ((state === "not-drawn" && who === "owner") || state === "free-ready") && moves.length < loads.length;
   return { gap, genMove, gapMissing, genMissing, gapBad: gapMissing || (gap !== null && gap > gapMax), genBad: genMissing || (genMove !== null && genMove > genMax) };
+}
+
+/**
+ * Whether Generate may be pressed for real (journey-check.mjs), from what GET /status told the site owner: null only when the server says that
+ * its worker is reachable, holds no key and replays saved answers. Everything else is one line that says why not: a press could cost money.
+ */
+export function workerProblem(status) {
+  const w = status?.worker;
+  if (w?.reachable === true && w.key_set === false && w.replay === true) return null;
+  return `the replay worker does not answer (GET /status says worker: ${JSON.stringify(w ?? null)}): a press of Generate could cost money. Start the stack with PANELSUMMARY_REPLAY_WORKER, as README.md says`;
 }
 
 /** A skeleton against the page it stands for, in px ({ skeleton, real }, null when not found). Returns { ok, diff, missing: null | "skeleton" | "page" }. */
@@ -55,6 +66,21 @@ export function seedTargetProblem(env) {
   const owner = STACKS.find((s) => s.mongo === port);
   if (!owner || owner.api === api) return null;
   return `look: LOOK_API is ${api}, but SEED_MONGODB_URL names port ${port}, the database of the stack at ${owner.api}: a seed would overwrite that stack's data. Set both for the same stack and run again. Nothing was seeded.`;
+}
+
+// ---------------------------------------------------------------------------- what run-set runs
+/** Names that stand for every check of one script (run-set --only). */
+export const CHECK_GROUPS = { book: "book-check.mjs" };
+
+/**
+ * The checks `--only` asks for, in the order of the list: `only` is the names given (null: every check that is not optional). A name is a
+ * check's own, or a group's (CHECK_GROUPS). Returns { chosen, unknown }: unknown is the first name that is neither, and then nothing is chosen.
+ */
+export function selectChecks(checks, only) {
+  if (only === null) return { chosen: checks.filter((c) => !c.optional), unknown: null };
+  const unknown = only.find((n) => !(n in CHECK_GROUPS) && !checks.some((c) => c.name === n));
+  if (unknown !== undefined) return { chosen: [], unknown };
+  return { chosen: checks.filter((c) => only.includes(c.name) || only.some((n) => CHECK_GROUPS[n] === c.args[0])), unknown: null };
 }
 
 // ---------------------------------------------------------------------------- running things side by side

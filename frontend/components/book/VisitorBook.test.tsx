@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus, PageStatus } from "@/lib/api";
 import { madeByLine } from "@/lib/words";
 import { KeepPrivate } from "./KeepPrivate";
+import { RemoveBook } from "./RemoveBook";
 import { About } from "./ContentsAbout";
 import { RunPanel, type RunPanelProps } from "./RunPanel";
 import { VisitorBook, visitorState } from "./VisitorBook";
@@ -86,6 +87,12 @@ describe("VisitorBook", () => {
     expect(html).not.toContain("made by you");
   });
 
+  it("the maker, who sees this page while making is closed, reads that it was made by them", () => {
+    const html = unescape(render(edition("complete", [A, A]), {}, { ...BOOK, mine: true, can_edit: true })).replace(/<[^>]*>/g, "");
+    expect(html).toContain("Book by Oscar Wilde · made by you");
+    expect(html).not.toContain("made by @");
+  });
+
   it("has the title, the pages and the contents, and the read button once a page can be read", () => {
     const html = unescape(render(edition("complete", [A, A, A, A])));
     expect(html).toContain("The Happy Prince and Other Tales</h1>");
@@ -166,6 +173,52 @@ describe("visitorState: only what a reader may know", () => {
   });
 });
 
+describe("the site owner on a member's book", () => {
+  const THEIRS: BookDetail = { ...BOOK, mine: false, can_edit: true, can_make: false, can_see_source: true };
+  const waits = (over: Partial<EditionDetail> = {}, pages: PageStatus[] = []) => edition("queued", pages, { lane: "free", queue: { ahead: 2, closed: false }, reduced: false, ...over } as Partial<EditionDetail>);
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+
+  it("a manga that waits says so, in words about the book and not about 'yours', with Stop drawing and nothing else to press", () => {
+    const html = unescape(render(waits(), { onStop: () => undefined }, THEIRS));
+    expect(html).toContain('data-state="queued"');
+    expect(html).toContain("In line: 2 books ahead of it.");
+    expect(html).toContain("Its place is kept.");
+    expect(html).not.toMatch(/of yours|Yours is|Your place/);
+    expect(html).not.toMatch(/being drawn/i);
+    expect(buttons(html)).toEqual(["Stop drawing"]);
+  });
+  it("also while making is closed", () => {
+    const html = unescape(render(waits({ queue: { ahead: 0, closed: true } }), { onStop: () => undefined }, THEIRS));
+    expect(html).toContain("Making new manga is closed right now.");
+    expect(buttons(html)).toEqual(["Stop drawing"]);
+  });
+  it("a manga being drawn has Stop drawing too, over the read button; pressed, it says Stopping, and a failure is said", () => {
+    const drawing = edition("drawing", [A, D, P], { lane: "free", reduced: false } as Partial<EditionDetail>);
+    const html = render(drawing, { onStop: () => undefined }, THEIRS);
+    expect(html).toContain('data-state="drawing"');
+    expect(buttons(html)).toEqual(["Stop drawing"]);
+    expect(html.indexOf("Stop drawing")).toBeLessThan(html.indexOf("/read?edition="));
+    const stopping = render(drawing, { onStop: () => undefined, stopping: true }, THEIRS);
+    expect(buttons(stopping)).toEqual(["Stopping"]);
+    expect(stopping).toMatch(/<button[^>]*disabled/);
+    expect(render(drawing, { onStop: () => undefined, stopError: "The drawing could not be stopped." }, THEIRS)).toMatch(/role="alert"[\s\S]*The drawing could not be stopped\./);
+  });
+  it("a manga at rest, or one that waits for its maker's approval, has nothing to stop", () => {
+    for (const e of [null, edition("complete", [A, A]), edition("cancelled", [A, P]), edition("failed", [A, F]), edition("awaiting_plan_review", [])]) expect(render(e, { onStop: () => undefined }, THEIRS)).not.toContain("Stop drawing");
+  });
+  it("a reader who may not edit the book is not told that it waits: it is not drawn yet, and has no Stop", () => {
+    const html = render(waits({ queue: null, lane: null, reduced: true }));
+    expect(html).toContain('data-state="before"');
+    expect(html).toContain("Not drawn yet");
+    expect(html).not.toMatch(/Stop drawing|Drawing now|In line/);
+    const others = { status: "parsed", mine: false, can_edit: false } as const;
+    expect(visitorState(others, waits({}, [P, P]))).toBe("before");
+    // one that has pages already, and waits to go on, or was cut in the middle
+    expect(visitorState(others, waits({}, [A, P]))).toBe("drawing");
+    expect(visitorState(others, waits({ status: "drawing" }, [P, P]))).toBe("drawing");
+  });
+});
+
 describe("the reduced views of an edition, when a screen is handed one", () => {
   it("the run summary has no cost line: not 'About $0', not 'The cost was not recorded'", () => {
     const e = edition("complete", [A, A], { finished_at: "2026-12-18T00:12:00Z" });
@@ -214,5 +267,32 @@ describe("madeByLine", () => {
     expect(madeByLine("  Oscar Wilde ", null)).toBe("Book by Oscar Wilde");
     expect(madeByLine("", "sample_owner")).toBe("Made by @sample_owner");
     expect(madeByLine(undefined, null)).toBe("");
+  });
+});
+
+describe("removing the book, for a person who has it but cannot make manga", () => {
+  it("is the last control of their page", () => {
+    const mine = { ...BOOK, mine: true, can_edit: true, can_remove: true };
+    const removeBook = createElement(RemoveBook, { book: mine });
+    const html = render(edition("complete", [A, A]), { removeBook }, mine);
+    const last = html.match(/<(a|button)\b[^>]*>(?:(?!<\/\1>).)*<\/\1>/g)?.at(-1) ?? "";
+    expect(last).toContain("Remove this book…");
+  });
+});
+
+describe("a book that could not be read, on a reader's page", () => {
+  const failed = { ...BOOK, status: "failed" as const, page_count: 0, sections: [] };
+  const page = (error: string | null) => unescape(render(null, {}, { ...failed, error }));
+  it("says so in one sentence when no reason is told (a guest, another member)", () => {
+    expect(page(null)).toContain(">This PDF could not be read.</p>");
+  });
+  it("shows the server's reason to a person who is told it (the site owner on a member's book)", () => {
+    const h = page("This PDF is locked with a password. Upload one without a password.");
+    expect(h).toContain(">This PDF is locked with a password. Upload one without a password.</p>");
+    expect(h).not.toContain("could not be read.");
+    expect(h).not.toContain("OCR");
+  });
+  it("says nothing of it on a book that was read", () => {
+    expect(render(null)).not.toContain("could not be read.");
   });
 });

@@ -1,8 +1,12 @@
 "use client";
 
 import type { BookDetail, EditionDetail } from "@/lib/api";
-import { PAID_AGAIN, readableReason, scopeLabel, stageLine } from "@/lib/words";
+import { FREE_COSTS_NOTHING, OWN_KEY, PAID_AGAIN, WITH_OURS, freeUses, readableReason, scopeLabel, stageLine } from "@/lib/words";
 import { Button, Disclosure, EstimatePanel, Notice, PaidButton, PencilIcon, StepList, formatCount, formatUsd } from "@/components/ui";
+import { FreeReason, type FreeView } from "./FreePages";
+import { ONLY_OURS, type Ways } from "./goOn";
+import { AddKeyButton, NoKeyLine } from "./OwnKeyRun";
+import { OwnEstimate } from "./OwnEstimate";
 import type { Pending } from "./RunPanel";
 import { START_NOTE_ID, type StartNote } from "./startCheck";
 import styles from "./Book.module.css";
@@ -26,6 +30,8 @@ export function PlanReview({
   narrow,
   onApprove,
   onStop,
+  free = null,
+  ways = ONLY_OURS,
 }: {
   book: BookDetail;
   edition: EditionDetail;
@@ -37,8 +43,13 @@ export function PlanReview({
   held?: boolean;
   note?: StartNote | null;
   narrow: boolean;
-  onApprove: () => void;
+  /** On whose key: PanelSummary's, or the person's own. */
+  onApprove: (on?: "own" | "ours") => void;
   onStop: () => void;
+  /** A member's free pages: what the drawing uses, and why it cannot start (`block`). Null for the site owner. */
+  free?: FreeView | null;
+  /** A plan that the person's own key made is drawn on that key. */
+  ways?: Ways;
 }) {
   const total = e.page_total || e.pages.length;
   const cast = e.book?.cast ?? [];
@@ -48,6 +59,12 @@ export function PlanReview({
   const draw = e.draw_estimate_usd;
   const busy = pending === "approve";
   const scope = scopeLabel(e.scope, book.sections.length);
+  const own = ways.first === "own" ? ways.own : null;
+  const block = own ? (own.does === "wait" ? own.why : null) : (free?.block ?? null);
+  // the free pages can't draw it, so the own key would: the reason stands over that button
+  const ranOut = own && !block && e.lane !== "own_key" ? (free?.block ?? null) : null;
+  // of a plan with more pages than are left, only the first ones are drawn
+  const uses = free?.state ? Math.min(free.state.left, total) : total;
   const rows = [{ label: "Spent so far", value: `about ${formatUsd(spent)}` }];
   if (draw) rows.push({ label: "To draw the pages", value: money(draw.low, draw.high) });
 
@@ -57,9 +74,23 @@ export function PlanReview({
         {scope ? <p className={styles.kick}>{scope}</p> : null}
         <h2 className={styles.headline}>{stageLine("awaiting_plan_review", e.pages, total)}</h2>
         <StepList className={styles.steps} steps={["Reading the book", "Planning the pages", "Checking the plan", "Drawing the pages"].map((label) => ({ label }))} current={2} />
-        <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan, then draw the pages.</p>
+        <p className={styles.reviewLead}>Nothing is drawn yet. Look at the plan{block ? "." : ", then draw the pages."}</p>
       </div>
-      <EstimatePanel className={styles.estimate} tab="Estimate to draw" rows={rows} basis="Estimates, not a bill." />
+      {own ? <OwnEstimate tab="Estimate to draw" money={e.own_draw_estimate_usd ?? null} spent={e.own_key_cost_usd ?? 0} /> : null}
+      {block ? (
+        <FreeReason block={block} view={{ state: null, now: 0, ...free, block, said: own?.does === "wait" ? !!own.said : !!free?.said }} />
+      ) : own ? (
+        <>
+          {ranOut ? <FreeReason block={ranOut} view={{ state: null, now: 0, said: false, ...free, block: ranOut }} /> : null}
+          {own.does === "add" ? <NoKeyLine /> : null}
+        </>
+      ) : free ? (
+        <p className={styles.reviewUses}>
+          <b>{freeUses(uses, free.state?.left ?? null)}</b> {FREE_COSTS_NOTHING}
+        </p>
+      ) : (
+        <EstimatePanel className={styles.estimate} tab="Estimate to draw" rows={rows} basis="Estimates, not a bill." />
+      )}
       {stopError ? (
         <Notice tone="needs" role="alert">
           {stopError}
@@ -75,11 +106,18 @@ export function PlanReview({
         </Notice>
       ) : null}
       <div className={styles.actions}>
-        {narrow ? null : (
-          <PaidButton again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={onApprove} loading={busy} disabled={pending === "cancel" || held}>
-            {busy ? "Starting" : "Draw the pages"}
+        {own?.does === "add" || own?.does === "check" ? <AddKeyButton check={own.does === "check"} /> : null}
+        {narrow || block || (own && own.does !== "draw") ? null : (
+          // another payer is a new button, with other words and a new guard
+          <PaidButton key={own ? "own" : "ours"} again={PAID_AGAIN.draw} variant="primary" size="lg" iconStart={<PencilIcon size={22} />} onClick={() => onApprove(own ? "own" : "ours")} loading={busy} disabled={pending === "cancel" || held}>
+            {busy ? "Starting" : own ? OWN_KEY.drawOwn : "Draw the pages"}
           </PaidButton>
         )}
+        {own && own.does !== "draw" && ways.ours && !free?.block ? (
+          <PaidButton again={PAID_AGAIN.draw} variant="secondary" size="lg" onClick={() => onApprove("ours")} loading={busy} disabled={pending === "cancel" || held}>
+            {WITH_OURS[free ? "free" : "owner"].draw}
+          </PaidButton>
+        ) : null}
         <Button variant="secondary" size="sm" className={styles.keepSize} onClick={onStop} loading={pending === "cancel"} disabled={busy}>
           {pending === "cancel" ? "Stopping" : "Stop"}
         </Button>
@@ -157,12 +195,12 @@ export function PlanReview({
 }
 
 /** The one primary action of the review on a phone, for the bottom bar. */
-export function PlanReviewBarButton({ pending, onApprove, held = false }: { pending: Pending; onApprove: () => void; held?: boolean }) {
+export function PlanReviewBarButton({ pending, onApprove, held = false, own = false }: { pending: Pending; onApprove: () => void; held?: boolean; own?: boolean }) {
   const busy = pending === "approve";
   return (
     // sm (44 px), as the run bar's buttons: the bar keeps one height from the plan to the drawing, so it covers one band
     <PaidButton again={PAID_AGAIN.draw} variant="primary" size="sm" fullWidth onClick={onApprove} loading={busy} disabled={pending === "cancel" || held}>
-      {busy ? "Starting" : "Draw the pages"}
+      {busy ? "Starting" : own ? OWN_KEY.drawOwn : "Draw the pages"}
     </PaidButton>
   );
 }

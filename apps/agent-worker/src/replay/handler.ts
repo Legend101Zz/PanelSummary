@@ -87,6 +87,23 @@ function pageKey(runId: string): string {
   return runId.replace(/-a\d+(-r\d+)?$/, "");
 }
 
+/**
+ * The saved plan. When the request allows fewer pages than it has (a free run with few pages left), its first pages;
+ * the claims of the others are omitted with a reason, which is what the plan goal asks of a real plan.
+ */
+function savedPlan(pkg: ReplayPackage, given: unknown): { plan: unknown; page_budget: unknown } {
+  const { page_budget, ...plan } = pkg.plan;
+  const max = (given as { max?: unknown } | null | undefined)?.max;
+  if (typeof max !== "number" || max >= plan.pages.length) return { plan, page_budget };
+  const claimsOf = (pages: unknown[]) => pages.flatMap((page) => (page as { claims?: string[] }).claims ?? []);
+  const pages = plan.pages.slice(0, max);
+  const omitted = (plan.omitted ?? []) as { claim: string; reason: string }[];
+  const settled = new Set([...claimsOf(pages), ...omitted.map((entry) => entry.claim)]);
+  const cut = [...new Set(claimsOf(plan.pages.slice(max)))].filter((claim) => !settled.has(claim));
+  const reason = `It is on a page after page ${max}, and no more pages are left.`;
+  return { plan: { ...plan, pages, omitted: [...omitted, ...cut.map((claim) => ({ claim, reason }))] }, page_budget: given };
+}
+
 export class ReplayHandler {
   private readonly failedCalls = new Map<string, number>();
   private readonly refusedCalls = new Map<string, number>();
@@ -130,8 +147,7 @@ export class ReplayHandler {
       }
       const warnings = match.changedText.length ? [`the text of ${match.changedText.length} unit(s) differs from the saved run (${match.changedText.slice(0, 5).join(", ")})`] : [];
       if (request.goal_type === "BOOK_UNDERSTANDING") return { state: "SUCCEEDED", result: { understanding: this.pkg.understanding }, trace: finish({}, warnings) };
-      const { page_budget, ...plan } = this.pkg.plan;
-      return { state: "SUCCEEDED", result: { plan, page_budget }, trace: finish({}, warnings) };
+      return { state: "SUCCEEDED", result: savedPlan(this.pkg, (request.input as { pages?: unknown }).pages), trace: finish({}, warnings) };
     }
     if (request.goal_type === "MANGA_PAGE") return this.page(request, page, finish);
     return { state: "FAILED", error: { code: "UNKNOWN_GOAL", message: `unknown goal ${request.goal_type}` }, trace: finish({ stop_reason: "error" }) };

@@ -147,8 +147,15 @@ def test_makes_a_working_session_locally(monkeypatch, tmp_path):
         assert body["user"]["handle"] == "sample" and body["user"]["role"] == "member" and body["user"]["welcomed"] is True
         assert body["can_make"] is False
 
+        writer = await make_dev_session("writer")  # a second member, for a person who has manga of their own
+        async with api_client(app, token=writer) as api:
+            body = (await api.get("/auth/me")).json()
+        assert body["user"]["name"] == "Sample Writer" and body["user"]["email"] == "writer@example.test"
+        assert body["user"]["handle"] == "writer" and body["user"]["role"] == "member" and body["user"]["welcomed"] is True
+        assert body["can_make"] is False
+
         again = await make_dev_session("owner")  # the same person, a new session
-        assert again != token and await User.find_all().count() == 2 and await Session.find_all().count() == 3
+        assert again != token and await User.find_all().count() == 3 and await Session.find_all().count() == 4
 
     run_scenario(monkeypatch, tmp_path, scenario, prefix="ps_devsession", COOKIE_SECURE="false", OWNER_EMAIL="owner@example.test")
 

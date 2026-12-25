@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { BookStatus, EditionStatus, EditionSummary, LibraryBook } from "@/lib/api";
 import { spineColour, spineLabel, spineWidth, type SpineState } from "./spine";
-import { Volume, authorLine, surname } from "./Volume";
+import { Volume, authorLine, measuresOnFocus, surname, tipShift } from "./Volume";
 
 function edition(status: EditionStatus, page_total: number, pages_accepted: number): EditionSummary {
   return { id: "e1", status, page_total, pages_accepted };
@@ -34,6 +34,7 @@ const BOOKS: Record<SpineState, LibraryBook> = {
   drawing: book({ id: "self", title: "Self-Reliance", author: "Ralph Waldo Emerson" }, edition("drawing", 38, 12)),
   stopped: book({ id: "prince", title: "The Happy Prince and Other Tales", author: "Oscar Wilde" }, edition("cancelled", 56, 13)),
   unreadable: book({ id: "scan", title: "jataka tales scan", author: "", status: "failed" }),
+  saved: book({ id: "justso", title: "Three Just So Stories", author: "Rudyard Kipling", owner_handle: "reader_one", saved: true, mine: false, can_edit: false, can_make: false, can_see_source: false }, edition("complete", 35, 35)),
   "not-drawn": book({ id: "civil", title: "On the Duty of Civil Disobedience", author: "Henry David Thoreau" }),
 };
 
@@ -176,7 +177,9 @@ describe("Volume", () => {
       const b = book({ id: "long", title, author: "Ann Writer" }, edition("complete", 40, 40));
       const html = render(b);
       expect(attr(buttonTag(html), "aria-label")).toBe(spineLabel(b));
-      expect(html).toContain(">WRITER<");
+      // the author's column goes to the title
+      expect(html).not.toContain('data-part="author"');
+      expect(spineLabel(b)).toContain("Ann Writer");
       // the lettering is the start of the title, in whole words, ending in …
       const shown = html.match(/<span[^>]*data-part="title"[^>]*>([^<]*)<\/span>/)?.[1] ?? "";
       expect(shown.endsWith("…")).toBe(true);
@@ -278,5 +281,128 @@ describe("the author line and the spine title", () => {
     const title = /\.title\s*\{([^}]*font-family[^}]*)\}/.exec(css)?.[1] ?? "";
     expect(title).toMatch(/overflow-wrap:\s*normal/);
     expect(title).not.toMatch(/overflow-wrap:\s*(break-word|anywhere)/);
+  });
+});
+
+describe("tipShift (the tag stays inside the stand and clear of the lamp)", () => {
+  const stand = { left: 0, right: 1000 };
+  const lamp = { left: 470, right: 530, bottom: 320 };
+  const tag = (left: number, width: number, top = 300) => ({ left, right: left + width, top });
+  it("leaves a tag that is inside the stand and nowhere near the lamp", () => {
+    expect(tipShift(tag(200, 130), stand, lamp, 265)).toBe(0);
+  });
+  it("keeps a tag clear of the stand's two ends", () => {
+    expect(tipShift(tag(0, 130), stand, lamp, 65)).toBe(34);
+    expect(tipShift(tag(900, 130), stand, lamp, 965)).toBe(-50);
+  });
+  it("moves a tag under the lamp to the side its spine is on", () => {
+    // left of the lamp: the tag ends 4 px before it. Right of it: it starts 4 px after, and 14 px more for the lift's tilt
+    expect(tipShift(tag(385, 130), stand, lamp, 450)).toBe(466 - 515);
+    expect(tipShift(tag(485, 130), stand, lamp, 550)).toBe(548 - 485);
+  });
+  it("takes the other side when the spine's side has no room", () => {
+    expect(tipShift(tag(185, 130), { left: 0, right: 330 }, { left: 200, right: 260, bottom: 320 }, 250)).toBe(196 - 315);
+    expect(tipShift(tag(40, 130), { left: 0, right: 600 }, { left: 100, right: 160, bottom: 320 }, 105)).toBe(178 - 40);
+  });
+  it("puts the tag of a spine right under the lamp before it, also when the lift has tilted the tag", () => {
+    expect(tipShift(tag(421, 130), stand, lamp, 500.4)).toBe(466 - 551);
+    expect(tipShift(tag(435, 130), stand, lamp, 500)).toBe(466 - 565);
+  });
+  it("leaves a tag on a lower row, which the lamp does not reach, over its spine", () => {
+    expect(tipShift(tag(435, 130, 700), stand, lamp, 500)).toBe(0);
+  });
+});
+
+describe("measuresOnFocus: a spine the pointer has lifted is not measured again", () => {
+  const spine = (hovered: boolean) => ({ matches: (selector: string) => hovered && selector === ":hover" });
+  it("measures for the keyboard, not for the click on a hovered spine", () => {
+    expect(measuresOnFocus(spine(false))).toBe(true);
+    expect(measuresOnFocus(spine(true))).toBe(false);
+  });
+});
+
+describe("the empty shelf's height above the stand: no width between two ranges", () => {
+  const css = readFileSync(new URL("./shelf.module.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  /** The last value `.emptyMain` gets for a custom property at a window width, as the cascade gives it. */
+  const at = (name: string, width: number) => {
+    let value: string | undefined;
+    for (const [, query, body] of css.matchAll(/@media ([^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)) {
+      const min = /min-width: (\d+)px/.exec(query);
+      const max = /max-width: (\d+)px/.exec(query);
+      if ((min && width < Number(min[1])) || (max && width > Number(max[1]))) continue;
+      for (const [, selectors, rules] of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!selectors.split(",").some((s) => s.trim() === ".emptyMain")) continue;
+        value = new RegExp(`${name}: ([^;]+);`).exec(rules)?.[1] ?? value;
+      }
+    }
+    return value;
+  };
+
+  it.each([
+    [821, 246, "388px"],
+    [832, 246, "388px"],
+    [832.5, 246, "388px"],
+    [833, 218, "362px"],
+    [893.5, 218, "362px"],
+    [894, 194, "362px"],
+    [1280, 194, "362px"],
+    [1280.5, 194, "362px"],
+    [1281, 203, "362px"],
+  ])("at %s px", (width, px, row) => {
+    expect(at("--first-chrome", width)).toBe(`${px}px`);
+    expect(at("--first-tall", width)).toBe(row);
+    // the page itself counts the notice that there is no key as well
+    expect(at("--stand-chrome", width)).toBe("calc(var(--first-chrome) + var(--key-notice, 0px))");
+    expect(at("--row-tall", width)).toBe("var(--first-tall)");
+  });
+});
+
+describe("a member's manga in line", () => {
+  const waiting = book({ id: "wait" }, { ...edition("queued", 0, 0), lane: "free", queue: { ahead: 2, closed: false } } as EditionSummary);
+  it('its tip says "In line", and no FWOOSH says that it is being drawn', () => {
+    const html = render(waiting);
+    expect(html).toContain(">In line<");
+    expect(html).toContain("In line. Press Enter to pick up.");
+    expect(html).not.toContain("FWOOSH");
+    // the site owner's own waiting run is as it was
+    expect(render(book({ id: "own" }, edition("queued", 0, 0)))).toContain("FWOOSH");
+  });
+});
+
+describe("a volume saved from the feed", () => {
+  const saved = (over: Partial<LibraryBook> = {}, ed: EditionSummary | null = BOOKS.saved.latest_edition) => render({ ...BOOKS.saved, ...over, latest_edition: ed });
+  it("names its maker on the spine, beside the title and the author", () => {
+    const html = render(BOOKS.saved);
+    expect(html).toMatch(/data-part="handle"[^>]*>@reader_one<\/span>/);
+    expect(html).toContain(">KIPLING<");
+    expect(html).toContain(">Three Just So Stories<");
+    for (const state of Object.keys(BOOKS) as SpineState[]) expect(render(BOOKS[state]).includes('data-part="handle"'), state).toBe(state === "saved");
+  });
+  it("a thin one gives the maker's column to a title that needs it; the tip and its name keep the maker", () => {
+    const html = saved({ title: "The Swineherd" }, edition("complete", 6, 6));
+    expect(html).toContain(">The Swineherd<");
+    expect(html).not.toMatch(/data-part="(handle|author)"|withHandle|withAuthor/);
+    expect(html).toContain(">Saved · made by @reader_one<");
+    expect(attr(buttonTag(html), "aria-label")).toContain("Saved · made by @reader_one.");
+  });
+  it("its tip and its foot carry the bookmark, and it stands in its own colour also while it is drawn", () => {
+    const bookmark = /<path d="M6 3h12v18l-6-4-6 4z"/g;
+    expect(render(BOOKS.saved).match(bookmark)).toHaveLength(2);
+    expect(render(BOOKS.finished)).not.toMatch(bookmark);
+    const drawing = saved({}, edition("drawing", 38, 12));
+    expect(attr(buttonTag(drawing), "data-colour")).toBe(spineColour("justso"));
+    expect(drawing).not.toContain("FWOOSH");
+    expect(saved({}, edition("cancelled", 38, 12))).not.toContain("data-ribbon");
+  });
+  it("counts the pages there are", () => {
+    expect(render(BOOKS.saved)).toMatch(/>35<\/span><span[^>]*>pages</);
+    expect(saved({}, edition("drawing", 38, 12))).toMatch(/>12<\/span><span[^>]*>of 38</);
+    expect(saved({}, edition("queued", 0, 0))).toMatch(/>0<\/span><span[^>]*>pages</);
+  });
+  it("a title that needs the author's column gets it", () => {
+    const html = saved({ title: "Thirteen Jataka Tales", author: "Ellen C. Babbitt" }, edition("complete", 28, 28));
+    expect(html).toContain(">Thirteen Jataka Tales<");
+    expect(html).not.toContain(">BABBITT<");
+    expect(attr(buttonTag(html), "aria-label")).toContain("Ellen C. Babbitt");
   });
 });

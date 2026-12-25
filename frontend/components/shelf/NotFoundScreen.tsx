@@ -1,19 +1,19 @@
 "use client";
 
 import { FEATURES } from "@/lib/features";
-import { useCanMake } from "@/lib/me";
+import { useSignedIn } from "@/lib/me";
 import { Button, FeedIcon, ShelfIcon } from "@/components/ui";
-import { NOT_HERE, notFoundLine, notHereHint, shelfButton } from "@/lib/words";
+import { FEED, NOT_HERE, notFoundLine, notHereHint, shelfButton } from "@/lib/words";
 import { PageShell } from "./PageShell";
 import { StateScreen } from "./StateScreen";
 
 /**
  * The 404 page (B3NotFound): inside the app frame, so the rail or the tab bar is there too. One orange way back:
- * the feed when the feed exists (it does not yet), otherwise the shelf.
+ * the feed when it is on, otherwise the shelf.
  */
 export function NotFoundScreen() {
   const feed = FEATURES.feed;
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
   return (
     <PageShell>
       <StateScreen
@@ -23,11 +23,11 @@ export function NotFoundScreen() {
           <>
             {feed ? (
               <Button href="/feed" variant="primary" size="lg" iconStart={<FeedIcon size={22} />}>
-                Go to the feed
+                {FEED.go}
               </Button>
             ) : null}
-            <Button href="/" variant={feed ? "secondary" : "primary"} size="lg" iconStart={<ShelfIcon size={22} />}>
-              {shelfButton(canMake)}
+            <Button href="/shelf" variant={feed ? "secondary" : "primary"} size="lg" iconStart={<ShelfIcon size={22} />}>
+              {shelfButton(signedIn)}
             </Button>
           </>
         }
@@ -43,18 +43,18 @@ export function NotFoundScreen() {
  * the book route (the frame is already there): the same page as the 404, with its own sentences. The one orange control is the way back to the shelf.
  */
 export function BookNotFound() {
-  const canMake = useCanMake();
+  const signedIn = useSignedIn();
   return (
     <StateScreen
       word="HUH?!"
       title={NOT_HERE.title}
       actions={
-        <Button href="/" variant="primary" size="lg" iconStart={<ShelfIcon size={22} />}>
-          {shelfButton(canMake)}
+        <Button href="/shelf" variant="primary" size="lg" iconStart={<ShelfIcon size={22} />}>
+          {shelfButton(signedIn)}
         </Button>
       }
     >
-      {notHereHint(canMake)}
+      {notHereHint(signedIn)}
     </StateScreen>
   );
 }

@@ -6,7 +6,12 @@
 const counts = new Map<string, number>();
 let installed = false;
 
-export function installEgressRecorder(): void {
+export function countEgress(key: string): void {
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+}
+
+/** `count` gets each host and path; the process of an own-key run (relay-child.mjs) hands them to the worker. */
+export function installEgressRecorder(count = countEgress): void {
   if (installed) return;
   installed = true;
   const original = globalThis.fetch;
@@ -14,10 +19,9 @@ export function installEgressRecorder(): void {
     try {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const parsed = new URL(url);
-      const key = `${parsed.host}${parsed.pathname}`;
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      count(`${parsed.host}${parsed.pathname}`);
     } catch {
-      counts.set("<unparsed>", (counts.get("<unparsed>") ?? 0) + 1);
+      count("<unparsed>");
     }
     return original(input, init);
   }) as typeof fetch;

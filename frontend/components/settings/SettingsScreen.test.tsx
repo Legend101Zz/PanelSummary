@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -12,7 +13,7 @@ import { SignOutRow } from "./AccountPanel";
 import { SettingsScreen } from "./SettingsScreen";
 
 const person: MeUser = { id: "u1", name: "Sample Reader", handle: "sample", email: "reader@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
-const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, canDelete: false, refresh: async () => {} };
+const GUEST: MeState = { status: "ready", user: null, signup: "owner", google: true, canMake: false, making: "owner", canDelete: false, refresh: async () => {} };
 const LOADING: MeState = { ...GUEST, status: "loading" };
 const OFFLINE: MeState = { ...GUEST, status: "offline" };
 
@@ -59,10 +60,15 @@ describe("SettingsScreen", () => {
     const five = html(FEATURES, { ...GUEST, user: person });
     expect(labels(five)).toEqual(["01 reading", "02 look", "03 privacy", "04 account", "05 about"]);
     expect(nums(five)).toEqual(["01", "02", "03", "04", "05"]);
-    // the person who can make: all six
-    const six = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
-    expect(labels(six)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 account", "06 about"]);
-    expect(nums(six)).toEqual(["01", "02", "03", "04", "05", "06"]);
+    // the site owner: Drawing and Reports, and no Model and key (they have no free pages)
+    const owners = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
+    expect(labels(owners)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 account", "06 about", "07 reports"]);
+    expect(nums(owners)).toEqual(["01", "02", "03", "04", "05", "06", "07"]);
+    // a member who can make: all seven, Model and key after Drawing
+    const seven = html(FEATURES, { ...GUEST, user: person, canMake: true, making: "open" });
+    expect(labels(seven)).toEqual(["01 reading", "02 look", "03 privacy", "04 drawing", "05 model", "06 account", "07 about"]);
+    expect(seven).toContain('href="#model"');
+    expect(seven).toMatch(/<h2 id="model-title"[^>]*>Model and key<\/h2>/);
   });
 
   it("does not show a release line under the version", () => {
@@ -91,6 +97,26 @@ describe("SettingsScreen", () => {
   });
 });
 
+describe("a member who may make is not the site owner", () => {
+  const h = () => html(FEATURES, { ...GUEST, user: person, canMake: true, making: "open" });
+
+  it("has Drawing with the review-plan switch", () => {
+    const drawing = h().slice(h().indexOf('<section id="drawing"'), h().indexOf('<section id="account"'));
+    expect(drawing.match(/role="switch"/g)).toHaveLength(1);
+    expect(drawing).toContain("Review the plan before drawing");
+  });
+
+  it("has no server status, no models, no cost of the server and no word of your computer", () => {
+    for (const words of ["Server status", "Models for each step", "Costs are counted at MiniMax-M3's prices. MiniMax-M3.1 Flash costs half of that or less. They are not a bill.", "What leaves your computer"]) expect(h()).not.toContain(words);
+    expect(h()).toContain("About PanelSummary");
+  });
+
+  it("the site owner has all of them", () => {
+    const own = html(FEATURES, { ...GUEST, user: { ...person, role: "owner" }, canMake: true });
+    for (const words of ["Server status", "Models for each step", "Costs are counted at MiniMax-M3's prices. MiniMax-M3.1 Flash costs half of that or less. They are not a bill.", "What leaves your computer"]) expect(own).toContain(words);
+  });
+});
+
 describe("Account chapter", () => {
   const account = (h: string) => h.slice(h.indexOf('<section id="account"'), h.indexOf("</section>", h.indexOf('<section id="account"')));
 
@@ -112,6 +138,11 @@ describe("Account chapter", () => {
     expect(a).not.toContain("Sign in to keep your own shelf of manga.");
   });
 
+  it("Account, a guest while making is open to all: what the sign-in dialog says, the free pages too", () => {
+    const a = account(html(FEATURES, { ...GUEST, signup: "open", making: "open" }));
+    expect(a).toContain("Sign in to save manga to your shelf and make your own. <b>You get 10 free manga pages.</b>");
+    for (const me of [{ ...GUEST, signup: "open" as const }, { ...GUEST, signup: "owner" as const, making: "open" as const }]) expect(account(html(FEATURES, me))).not.toMatch(/free/i);
+  });
   it("gives a guest in open mode the sign-in line and the Google button", () => {
     const a = account(html(FEATURES, { ...GUEST, signup: "open" }));
     expect(a).toContain("Sign in to keep your own shelf of manga.");
@@ -177,7 +208,7 @@ describe("Privacy chapter", () => {
     const on = privacy(html(FEATURES, { ...GUEST, user: person }));
     expect(on).toContain("New manga are public");
     expect(on).toMatch(/role="switch"[^>]*checked=""|checked=""[^>]*role="switch"/);
-    expect(on).toContain("Each manga also has its own Keep private switch.");
+    expect(on).toContain("Public manga show in the feed with your handle. Each manga also has its own Keep private switch.");
     const off = privacy(html(FEATURES, { ...GUEST, user: { ...person, default_visibility: "private" } }));
     expect(off).not.toMatch(/checked=""/);
   });
@@ -335,6 +366,17 @@ describe("Settings while we ask who this is", () => {
   });
 });
 
+describe("Privacy: the place of the line under the switch", () => {
+  it("is held by an invisible copy of the longest line it can say, so a failed save moves nothing", () => {
+    const h = html(FEATURES, { ...GUEST, user: person });
+    const box = h.slice(h.indexOf('<section id="privacy"'), h.indexOf('<section id="account"'));
+    const copy = box.match(/<span [^>]*data-reserve="privacy-line"[^>]*>([\s\S]*?)<\/span>/);
+    expect(copy?.[0]).toContain('aria-hidden="true"');
+    expect(copy?.[1]).toBe("We could not tell whether this was saved. Load this page again to see.");
+    expect(box).not.toContain('role="alert"');
+  });
+});
+
 describe("Sign out row: the place of the problem", () => {
   const row = (error: string | null, busy = false) => renderToStaticMarkup(createElement(SignOutRow, { busy, error, onSignOut: () => undefined }));
   const slot = (h: string) => h.match(/<p [^>]*data-slot="sign-out-problem"[^>]*>[\s\S]*?<\/p>/)?.[0] ?? "";
@@ -386,5 +428,34 @@ describe("About links the Privacy page (the phone's way to it: the rail foot is 
     const a = about(html(FEATURES, GUEST));
     expect(a.indexOf('href="/privacy"')).toBeGreaterThan(a.indexOf("github.com/Legend101Zz/PanelSummary"));
     expect(a.indexOf('href="/privacy"')).toBeLessThan(a.indexOf(">About PanelSummary<"));
+  });
+});
+
+describe("Account when nobody can say who is signed in (GET /auth/me failed)", () => {
+  const h = html(FEATURES, OFFLINE);
+  const account = h.slice(h.indexOf('<section id="account"'), h.indexOf("</section>", h.indexOf('<section id="account"')));
+  it("shows the offline line and Try again, not an empty chapter, and nothing of a person or of signing in", () => {
+    expect(account).toContain("Can't reach PanelSummary. Try again in a minute.");
+    expect(account.match(/<button[^>]*>(?:(?!<\/button>).)*Try again/g)).toHaveLength(1);
+    expect(account).not.toMatch(/<input|Sign out|auth\/google/);
+    expect(account).not.toMatch(/<button[^>]*primary/);
+  });
+});
+
+describe("the Account chapter", () => {
+  it("asks isSiteOwner whether the person runs the site, not the role itself", () => {
+    const src = readFileSync(new URL("./AccountPanel.tsx", import.meta.url), "utf8");
+    expect(src).toContain("isSiteOwner(");
+    expect(src).not.toMatch(/\.role\b/);
+  });
+  it("gives the delete dialog the other dialogs' exit: it stays mounted while it leaves", () => {
+    const src = readFileSync(new URL("./AccountPanel.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/usePresence\(open\)/);
+    expect(src).toMatch(/closing=\{closing\}/);
+  });
+  it("makes each opening a new dialog, so one opened again during its exit has no old text or error", () => {
+    const src = readFileSync(new URL("./AccountPanel.tsx", import.meta.url), "utf8");
+    expect(src).toMatch(/<DeleteAccountDialog key=\{opening\}/);
+    expect(src).toMatch(/setOpening\(\(n\) => n \+ 1\)/);
   });
 });

@@ -14,13 +14,14 @@ public. Every fact here comes from `ci.yml` and `live-journey.yml` at the commit
 | Manual | `workflow_dispatch` (works only after the file is on the default branch, see below) |
 
 A new push to the same pull request or branch cancels the run that is still going. Every job has
-a 20-minute timeout.
+a 20-minute timeout, `own-key proof` one of 15 minutes.
 
 | Job | What it runs |
 |---|---|
-| `backend (pytest)` | Python 3.12, a `mongo:7` service, `uv pip install -r backend/requirements.txt`, then `python -m pytest tests -q` in `backend/` with `TEST_MONGODB_URL=mongodb://127.0.0.1:27017`, then the judge tool tests (stdlib only): `python3 -m unittest discover -s scripts/acceptance/judge` from the repository root. |
+| `backend (pytest, 1 of 3)`, `2 of 3`, `3 of 3` | Python 3.12, a `mongo:7` service, `uv pip install -r backend/requirements.txt`, then every third test of `backend/tests` with `TEST_MONGODB_URL=mongodb://127.0.0.1:27017`; the three together run them all. The first one also runs the judge tool tests (stdlib only): `python3 -m unittest discover -s scripts/acceptance/judge` from the repository root. |
 | `typescript (tsc + vitest)` | Node 22.19.0, `pnpm install --frozen-lockfile`, then `npx tsc --noEmit && npx vitest run` in `packages/agent-runtime`, `packages/manga-render` and `apps/agent-worker`. |
-| `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm test` (the `vitest run` script), `npm run build` in `frontend/`. The tests include the token checks in `frontend/lib/tokens.test.ts`. |
+| `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm test` (the `vitest run` script), `npm run build` in `frontend/`. The tests include the token checks in `frontend/lib/tokens.test.ts`. Then the Content Security Policy of that build, in the runner's own Chrome: `node scripts/look/csp-check.mjs --only headers,strangers`. The script answers for the API and for MiniMax itself, so no provider is asked. |
+| `own-key proof` | Python 3.12, Node 22.19.0 and a `mongo:7` service. It draws mangas with the real API, runner and worker and a fake provider, and searches what the proof can see of what they received and wrote for a key. First one manga on the site's key and one on a person's own key, and it compares the two (`--mode both`). Then four in which something goes wrong on a person's own key (`--mode own-key --story all`). Then with planted faults, six on an own key and four on the site's key (`--plant all`): each must be found. What it cannot see is listed in [`scripts/own-key-proof/README.md`](../../scripts/own-key-proof/README.md). |
 
 To get the same result on your Mac, use the commands in the "Verify" section of `README.md`.
 

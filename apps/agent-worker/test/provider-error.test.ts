@@ -69,7 +69,7 @@ describe("provider refusal in the worker", () => {
   }, 60_000);
 
   it("the HTTP surface passes the code and the fields through", async () => {
-    const app = buildServer({ token: "k".repeat(40), maxConcurrentRuns: 2, retainMs: 60_000, execute: (request, signal) => executeDefinition(goal as never, request, signal) });
+    const app = buildServer({ token: "k".repeat(40), maxConcurrentRuns: 2, maxRelayRuns: 1, retainMs: 60_000, execute: (request, signal) => executeDefinition(goal as never, request, signal) });
     try {
       const res = await app.inject({ method: "POST", url: "/internal/v2/runs", headers: { authorization: `Bearer ${"k".repeat(40)}` }, payload: { run_id: "r2", goal_type: "MANGA_PAGE", input: {} } });
       expect(res.statusCode).toBe(200);

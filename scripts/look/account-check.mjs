@@ -18,7 +18,7 @@
 //   step; the owner has both of those and the line that the owner account can't be deleted here. The danger button is never pressed.)
 //   the member     the same screens; the handle dialog (GET /auth/me answered with welcomed false) with Close, Esc, the scrim, Keep it
 //                  and Save; and the handle's 30-day wait (handle_can_change_on in the answer)
-//   the Back button (the notice's router contract): a full load of /?signin=closed or ?signin=failed, a client move to the book page, then
+//   the Back button (the notice's router contract): a full load of /shelf?signin=closed or ?signin=failed, a client move to the book page, then
 //                  Back must show the shelf at its clean address with no notice; the same for the reader and the PDF viewer (the owner's)
 // Per screen: no sideways scroll, every link, button and field at least 44 px, sentences at least 16 px and labels at least 14 px, and
 // in a dialog: focus goes in, Tab and Shift+Tab stay in, Esc closes, the page behind is live again and focus goes back to the
@@ -30,14 +30,15 @@
 // Every request that is not a GET or a HEAD, to any host, is aborted before it leaves the browser and counted. Pressing a control may
 // cause one (the handle dialog's Close sends welcomed: true in the background; Keep it, Save, Save handle, a privacy switch and Sign
 // out send POSTs): each case lists the attempts it expects (method and path) and the run fails on any other. The route is on the
-// context before any page exists.
+// context before any page exists. One case presses "Delete my account": there the script answers POST /auth/delete itself (a 504), so
+// that request too stays in the browser.
 import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -53,7 +54,7 @@ const check = (cond, msg) => (cond ? ok(msg) : fail(msg));
 
 // ---------------------------------------------------------------------------- the words of the screens (frontend/lib/words.ts)
 const W = {
-  railGuest: "Read as a guest. Sign in to keep your own shelf.",
+  railGuest: "Read as a guest. Sign in to save manga.",
   signInTitle: "Sign in to keep your shelf",
   signInBody: "Sign in to keep your own shelf of manga.",
   google: "Continue with Google",
@@ -61,24 +62,33 @@ const W = {
   failed: "Sign-in did not work. Try again.",
   ownerOnly: "For now only the owner of this site can sign in.",
   notSetUp: "Sign-in is not set up on this server.",
-  saveFailed: "Saving did not work. Try again.",
+  // the save got no answer, and the server, asked again, has the old value: a slow one can still save it
+  saveUnclear: "We could not tell whether this was saved. Load this page again to see.",
   signOutFailed: "Sign-out did not work. Try again.",
   handleLength: "A handle has 3 to 20 characters: letters a to z, numbers and _.",
   handleTitle: "This is your handle",
   signInToMake: "Sign in to make your own manga.",
-  soon: "Making your own manga opens soon.",
+  // what a person who cannot make manga reads while the server says making is the site owner's (MAKING=owner, the fixture's stack)
+  soon: "Making new manga is closed right now.",
   deleteButton: "Delete account…",
   ownerCantDelete: "The owner account can't be deleted here.",
   deleteTitle: "Delete your account?",
-  deleteBody: "This deletes your account and the manga you made. You can't undo this.",
+  deleteBody: [
+    "This deletes your account: your name, handle, email address, photo address and sign-ins. You can't undo this.",
+    "When you press Generate for a book, MiniMax, the AI service, reads it and makes reading notes. Books with reading notes stay with us, private ones too: the PDF, its text, the notes, the plans and the drawn pages. We remove your account from them, and nobody can open them on the site, not even you. Your other books are deleted.",
+    "If you used free pages, we also keep a code made from your Google id and how many pages you used. The code can't be turned back into the id.",
+  ],
   deleteConfirm: "Delete my account",
+  deleteUnclear: "We could not tell whether your account was deleted. Load this page again: if you are still signed in, your account is still there. Some of your books may already be gone.",
 };
 /** The foot of the rail: who is signed in, or the guest's sentence and button, and the version line. */
 const RAIL_FOOT = "aside > div:last-child";
+// The sign-in notice's own line comes first in the content; the notice that somebody else is signed in has one after it, and so has the shelf.
+const SIGN_IN_NOTICE = "#app-content > [role=status]:first-child";
 // Drawing (the plan review choice) is the maker's: a guest and a member are not offered it
 const GUEST_CHAPTERS = ["Reading", "Look", "Account", "About"];
 const MEMBER_CHAPTERS = ["Reading", "Look", "Privacy", "Account", "About"];
-const OWNER_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About"];
+const OWNER_CHAPTERS = ["Reading", "Look", "Privacy", "Drawing", "Account", "About", "Reports"];
 
 const apiUrl = new URL(API);
 
@@ -100,6 +110,7 @@ async function readStack(browser) {
 function stackProblem(seen) {
   const g = seen.guest;
   if (!g || g.user !== null || g.signup !== "open" || g.google !== true) return "the guest does not see sign-up open and Google set up (GET /auth/me says " + JSON.stringify(g) + ")";
+  if (g.making !== "owner") return "making is open, and this check reads what people see while it is closed: start the stack with MAKING=owner";
   if (seen.owner?.user?.handle === "sample_owner" && seen.owner.user.role !== "owner") return "the owner's session is Sample Owner but not the owner: the stack was probably started without OWNER_EMAIL=owner@example.test (see the start line in the README), so restart it with that";
   if (seen.owner?.user?.role !== "owner" || seen.owner.user.handle !== "sample_owner") return "the owner's session is not Sample Owner: seed the fixture again";
   if (seen.member?.user?.role !== "member" || seen.member.user.handle !== "sample") return "the member's session is not Sample Reader: seed the fixture again";
@@ -123,6 +134,8 @@ try {
 // ---------------------------------------------------------------------------- writes: each case says which it expects
 /** Every aborted write of the run, "METHOD /path". */
 const attempts = [];
+/** Requests the script answers itself in the browser (they reach no server). */
+const mocked = new WeakSet();
 /** The case that is running: its name, what it expects and what it got. */
 let active = null;
 const unexpectedOutside = [];
@@ -150,7 +163,7 @@ async function expectWrites(page, name, expected, fn) {
 async function openContext(w, h, theme, who, edit = null, motion = false) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: theme, reducedMotion: motion ? "no-preference" : "reduce", deviceScaleFactor: 1, serviceWorkers: "block" });
   ctx.on("requestfinished", (req) => {
-    if (req.method() !== "GET" && req.method() !== "HEAD") fail(`a ${req.method()} reached the network: ${req.url()}`);
+    if (req.method() !== "GET" && req.method() !== "HEAD" && !mocked.has(req)) fail(`a ${req.method()} reached the network: ${req.url()}`);
   });
   await ctx.route("**/*", (route) => {
     const req = route.request();
@@ -169,11 +182,11 @@ async function openContext(w, h, theme, who, edit = null, motion = false) {
   await signInAs(ctx, who);
   if (edit) {
     // The same answer as the server's, with the fields `edit` changes. A write to /auth/me falls through to the abort rule above.
-    await ctx.route(`${API}/auth/me`, async (route) => {
+    await ctx.route(`${API}/auth/me`, untilClosed(async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const res = await route.fetch();
       return route.fulfill({ response: res, json: edit(await res.json()) });
-    });
+    }));
   }
   await ctx.addInitScript((t) => {
     try {
@@ -215,6 +228,54 @@ async function go(page, path) {
 }
 
 const shot = (page, name, opts = {}) => page.screenshot({ path: `${OUT}${name}.png`, ...opts });
+
+/**
+ * The delete dialog on a short phone (390x700; the handle is typed, so the danger button can be reached by Tab): the dialog may scroll, and
+ * every control must come into view and be uncovered, both by scrolling it (wheel, as a finger would) and by the keyboard. Puts the size back.
+ */
+async function checkShortPhone(page, dlg, t) {
+  const before = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 700 });
+  await page.waitForTimeout(150);
+  /** Whether the element is fully on the screen and nothing lies over its middle. */
+  const reachable = (el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return r.top >= 0 && r.bottom <= innerHeight && !!at && (el === at || el.contains(at));
+  };
+  const size = await dlg.evaluate((d) => ({ sh: d.scrollHeight, ch: d.clientHeight, oy: getComputedStyle(d).overflowY, sw: d.scrollWidth, cw: d.clientWidth }));
+  check((size.sh <= size.ch || size.oy === "auto") && size.sw <= size.cw, t(`at 390x700 the dialog fits or scrolls up and down, never sideways (${size.sh} in ${size.ch}, ${size.oy})`));
+  await dlg.evaluate((d) => (d.scrollTop = 0));
+  // the lower edge is shaded while there is more below it, and plain at the end (read right of the text, where nothing stands)
+  const edge = () => page.screenshot({ clip: { x: 378, y: 692, width: 5, height: 3 } });
+  const atTop = await edge();
+  await page.mouse.move(195, 400);
+  await page.mouse.wheel(0, 2000);
+  await page.waitForTimeout(250);
+  const atEnd = await edge();
+  const plain = await page.screenshot({ clip: { x: 378, y: 350, width: 5, height: 3 } });
+  check(size.sh <= size.ch || (!atTop.equals(plain) && atEnd.equals(plain)), t("at 390x700 a shade on the lower edge shows that the dialog scrolls, and it is gone at the end"));
+  const low = [dlg.getByRole("textbox"), dlg.getByRole("button", { name: "Cancel" }), dlg.getByRole("button", { name: W.deleteConfirm })];
+  const scrolled = await Promise.all(low.map((l) => l.evaluate(reachable)));
+  check(scrolled.every(Boolean), t(`at 390x700, scrolled to the end, the field, Cancel and "${W.deleteConfirm}" are on screen and uncovered (${scrolled.join(", ")})`));
+  await shot(page, `delete-dialog-390x700-end-${before.height}`);
+  await page.mouse.wheel(0, -2000);
+  await page.waitForTimeout(250);
+  check(await dlg.locator("h2").evaluate(reachable) && (await dlg.getByRole("button", { name: "Close" }).evaluate(reachable)), t("at 390x700, scrolled back, the title and Close are on screen"));
+  // the keyboard: from the dialog itself, Tab goes Close, the field, Cancel, the danger button, and each is brought into view
+  await dlg.focus();
+  const order = [];
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(80);
+    order.push(await page.evaluate(() => (document.activeElement.tagName === "INPUT" ? "field" : document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim())));
+    seen.push(await page.locator(":focus").evaluate(reachable));
+  }
+  check(order.join(" | ") === `Close | field | Cancel | ${W.deleteConfirm}` && seen.every(Boolean), t(`at 390x700 Tab reaches ${order.join(", ")}, each on screen (${seen.join(", ")})`));
+  await dlg.evaluate((d) => (d.scrollTop = 0));
+  await page.setViewportSize(before);
+}
 
 // ---------------------------------------------------------------------------- the measuring (shared with visitor-check.mjs: kit.mjs)
 const checkAll = (pairs) => pairs.forEach(([cond, msg]) => check(cond, msg));
@@ -296,7 +357,7 @@ for (const [w, h] of SIZES) {
       const t = (what) => tag("guest", what);
 
       // ---- the shelf: the rail foot (1440) or the tab bar (390)
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         const foot = await page.locator("aside").innerText();
         check(foot.includes(W.railGuest) && (await page.locator("aside").getByRole("button", { name: "Sign in" }).count()) === 1, t(`the rail foot says "${W.railGuest}" and has one Sign in button`));
@@ -393,14 +454,16 @@ for (const [w, h] of SIZES) {
       // ---- the two notices, once
       for (const kind of ["closed", "failed"]) {
         await go(page, `/?signin=${kind}`);
-        const notice = page.locator("#app-content > [role=status]");
+        const notice = page.locator(SIGN_IN_NOTICE);
         const said = (await notice.innerText()).replace(/\s+/g, " ");
         check(said.includes(kind === "closed" ? W.closed : W.failed), t(`?signin=${kind}: the notice says "${kind === "closed" ? W.closed : W.failed}"`));
-        check(!page.url().includes("signin"), t(`?signin=${kind}: the address is clean afterwards (${page.url().replace(WEB, "")})`));
-        await checkLook(page, "#app-content > [role=status]", t(`?signin=${kind} notice`));
+        // the front door keeps the word on the way to the feed, where a guest starts
+        check(new URL(page.url()).pathname === "/feed", t(`/?signin=${kind}: it is the feed, at its clean address (${page.url().replace(WEB, "")})`));
+        await checkLook(page, SIGN_IN_NOTICE, t(`?signin=${kind} notice`));
         const nb = await notice.locator("> div").boundingBox();
         if (big) {
-          const rb = await page.locator("aside").boundingBox();
+          // the rail: the feed has an aside of its own, for the manga's facts
+          const rb = await page.locator("aside").first().boundingBox();
           check(!!nb && !!rb && nb.x >= rb.x + rb.width - 1, t(`?signin=${kind}: the notice is right of the rail`));
         } else {
           check(!!nb && nb.x >= 0 && nb.x + nb.width <= w, t(`?signin=${kind}: the notice is inside the screen`));
@@ -422,7 +485,7 @@ for (const [w, h] of SIZES) {
       const slug = expect.link ? "owner-only" : "no-google";
       const { ctx, page, errors } = await openContext(w, h, theme, "guest", edit);
       const t = (what) => tag(`guest (${name})`, what);
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         check(!(await page.locator("aside").innerText()).includes(W.railGuest) && (await page.locator("aside").getByRole("button", { name: "Sign in" }).count()) === 0, t("the rail foot has no sentence and no Sign in button"));
         await checkLook(page, RAIL_FOOT, t("rail foot"));
@@ -463,7 +526,7 @@ for (const [w, h] of SIZES) {
       await shot(page, `reader-sources-guest-${sz}`);
       await goBare(page, `/books/${HAPPY}/source?page=3`, "h1");
       await page.waitForTimeout(500);
-      check((await page.locator("h1").first().innerText()).trim() === "This page is not here." && (await pageText(page)).includes("The link may be old, or the manga was made private or deleted."), t("/books/{id}/source is the 404 screen"));
+      check((await page.locator("h1").first().innerText()).trim() === "This page is not here." && (await pageText(page)).includes("The link may be old, or the manga was made private or removed."), t("/books/{id}/source is the 404 screen"));
       check((await page.locator('main img[alt^="Page"]').count()) === 0 && pdfAsked.length === 0, t(`no PDF page was asked for (${pdfAsked.length})`));
       // sizes of the screen's own words and controls (its starburst may reach past main, as on every 404; the page itself must not scroll sideways)
       const look = await audit(page, "main");
@@ -513,7 +576,7 @@ for (const [w, h] of SIZES) {
     {
       const { ctx, page, errors } = await openContext(w, h, theme, "owner");
       const t = (what) => tag("owner", what);
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         const foot = await page.locator("aside").innerText();
         check(foot.includes("Sample Owner") && foot.includes("@sample_owner") && !/Sign in/.test(foot), t("the rail foot shows Sample Owner and @sample_owner, no Sign in"));
@@ -543,7 +606,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("the privacy switch"), ["POST /auth/me"], async () => {
         await sw.click({ force: true });
       });
-      check((await page.locator("#privacy [role=alert]").innerText()).trim() === W.saveFailed && (await sw.isChecked()), t(`Privacy: the switch goes back and says "${W.saveFailed}"`));
+      check((await page.locator("#privacy [role=alert]").innerText()).trim() === W.saveUnclear && (await sw.isChecked()), t(`Privacy: the switch goes back and says "${W.saveUnclear}"`));
       await page.locator("#privacy").screenshot({ path: `${OUT}privacy-failed-${sz}.png` });
 
       await go(page, "/settings");
@@ -559,7 +622,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Save handle with a good handle"), ["POST /auth/me"], async () => {
         await saveHandle.click();
       });
-      check((await page.locator("#account [role=alert]").innerText()).trim() === W.saveFailed, t(`Account: the failed save says "${W.saveFailed}"`));
+      check((await page.locator("#account [role=alert]").innerText()).trim() === W.saveUnclear, t(`Account: the failed save says "${W.saveUnclear}"`));
 
       await go(page, "/settings");
       await expectWrites(page, t("Sign out"), ["POST /auth/signout"], async () => {
@@ -575,7 +638,7 @@ for (const [w, h] of SIZES) {
     {
       const { ctx, page, errors } = await openContext(w, h, theme, "member");
       const t = (what) => tag("member", what);
-      await go(page, "/");
+      await go(page, "/shelf");
       if (big) {
         const foot = await page.locator("aside").innerText();
         check(foot.includes("Sample Reader") && foot.includes("@sample") && !/Sign in/.test(foot), t("the rail foot shows Sample Reader and @sample, no Sign in"));
@@ -617,7 +680,15 @@ for (const [w, h] of SIZES) {
         const dlg = page.getByRole("dialog", { name: W.deleteTitle });
         await dlg.waitFor();
         await page.waitForTimeout(350);
-        check((await dlg.locator("h2").innerText()).trim() === W.deleteTitle && (await dlg.innerText()).includes(W.deleteBody), t(`the dialog says "${W.deleteTitle}" and "${W.deleteBody}"`));
+        const said = await dlg.evaluate((d) => {
+          const parts = Array.from(document.getElementById(d.getAttribute("aria-describedby") ?? "")?.children ?? []);
+          /** The element that holds the words: a note has its own boxes around them. */
+          const words = (el) => (el.firstElementChild ? words(el.firstElementChild) : el);
+          return { texts: parts.map((el) => el.textContent), sizes: parts.map((el) => getComputedStyle(words(el)).fontSize), notes: parts.map((el) => /_note(_|$| )/.test(String(el.className))) };
+        });
+        check((await dlg.locator("h2").innerText()).trim() === W.deleteTitle && JSON.stringify(said.texts) === JSON.stringify(W.deleteBody), t(`the dialog says "${W.deleteTitle}" and is described by its three paragraphs, word for word ${JSON.stringify(said.texts) === JSON.stringify(W.deleteBody) ? "" : JSON.stringify(said.texts)}`));
+        check(said.sizes.every((s) => s === "16px") && said.sizes.length === 3, t(`the three paragraphs are at 16 px (${said.sizes.join(", ")})`));
+        check(said.notes.join() === "false,true,false", t(`the paragraph about what stays, and only it, is in a note (${said.notes.join(", ")})`));
         check((await page.getByRole("dialog").count()) === 1, t("one dialog on the page"));
         const field = dlg.getByLabel("Type @sample to confirm");
         const danger = dlg.getByRole("button", { name: W.deleteConfirm });
@@ -634,6 +705,7 @@ for (const [w, h] of SIZES) {
         await field.fill("@Sample");
         check(!(await off()), t(`"${W.deleteConfirm}" is on once the handle is typed (not pressed)`));
         await shot(page, `settings-member-delete-dialog-typed-${sz}`);
+        if (w < 821) await checkShortPhone(page, dlg, t);
         // Cancel, Esc and the scrim each close it and give focus back to the button that opened it
         await dlg.getByRole("button", { name: "Cancel" }).click();
         await page.waitForTimeout(250);
@@ -689,7 +761,7 @@ for (const [w, h] of SIZES) {
       const t = (what) => tag("member (first sign-in)", what);
       const dlg = page.getByRole("dialog", { name: W.handleTitle });
       const open = async () => {
-        await go(page, "/");
+        await go(page, "/shelf");
         await dlg.waitFor({ timeout: 10000 });
         await page.waitForTimeout(350);
       };
@@ -714,7 +786,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Save with a good handle"), ["POST /auth/me"], async () => {
         await dlg.getByRole("button", { name: "Save", exact: true }).click();
       });
-      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveFailed && (await dlg.count()) === 1, t(`the failed save leaves the dialog open and says "${W.saveFailed}"`));
+      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveUnclear && (await dlg.count()) === 1, t(`the failed save leaves the dialog open and says "${W.saveUnclear}"`));
       await checkLook(page, "[role=dialog]", t("dialog with the failed save"));
       await shot(page, `handle-dialog-failed-${sz}`);
 
@@ -723,7 +795,7 @@ for (const [w, h] of SIZES) {
       await expectWrites(page, t("Keep it"), ["POST /auth/me"], async () => {
         await dlg.getByRole("button", { name: "Keep it" }).click();
       });
-      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveFailed, t(`the failed Keep it says "${W.saveFailed}"`));
+      check((await dlg.locator("[role=alert]").innerText()).trim() === W.saveUnclear, t(`the failed Keep it says "${W.saveUnclear}"`));
 
       // Close, Esc and the scrim: the dialog goes at once, one POST goes out in the background (aborted)
       for (const [how, press] of [
@@ -743,6 +815,85 @@ for (const [w, h] of SIZES) {
       await ctx.close();
     }
   }
+}
+
+// ===================================================================== the delete dialog leaves as the other dialogs do (motion on)
+for (const [w, h] of [[1440, 900], [390, 844]]) {
+  const t = (what) => `delete dialog exit ${w}x${h}: ${what}`;
+  const { ctx, page, errors } = await openContext(w, h, "light", "member", null, true);
+  await go(page, "/settings");
+  const del = page.locator("#account").getByRole("button", { name: W.deleteButton });
+  await expectWrites(page, t("open and Esc"), [], async () => {
+    await del.click();
+    await page.getByRole("dialog", { name: W.deleteTitle }).waitFor();
+    await page.waitForTimeout(350);
+    await page.keyboard.press("Escape");
+    check((await page.locator("[role=dialog][data-closing]").count()) === 1, t("after Esc the dialog is still there, leaving"));
+    await checkLeaves(page, t("Esc"), del);
+  });
+  // opened again during its exit (with something typed): the button works at once, and the dialog is a new one
+  await expectWrites(page, t("type, Esc, open again during the exit"), [], async () => {
+    // held before it is opened: while the dialog is live the page is inert, so a role locator no longer finds the button
+    const opener = await del.elementHandle();
+    await del.click();
+    const dlg = page.getByRole("dialog", { name: W.deleteTitle });
+    await dlg.getByRole("textbox").fill("samp");
+    const left = await opener.evaluate(async (button) => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const leaving = document.querySelectorAll("[role=dialog][data-closing]").length;
+      button.click();
+      return leaving;
+    });
+    check(left === 1, t("the button was pressed while the dialog was leaving"));
+    await page.waitForTimeout(400);
+    const now = await page.locator("[role=dialog]").evaluateAll((ds) => ds.map((d) => ({ closing: d.hasAttribute("data-closing"), typed: d.querySelector("input")?.value, focus: d.contains(document.activeElement) })));
+    check(JSON.stringify(now) === JSON.stringify([{ closing: false, typed: "", focus: true }]), t(`one live dialog, focus in it, the field empty (${JSON.stringify(now)})`));
+    await page.keyboard.press("Escape");
+  });
+  check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
+  await ctx.close();
+}
+
+// ===================================================================== a deletion nobody can vouch for: the sentence on a short phone
+// The one case that presses "Delete my account". The script answers POST /auth/delete itself with a 504, as a proxy would, so the request
+// never reaches the API (the context's abort rule stands behind it).
+for (const theme of THEMES) {
+  const t = (what) => `delete, unclear answer 390x700 ${theme}: ${what}`;
+  const { ctx, page, errors } = await openContext(390, 700, theme, "member");
+  let answered = 0;
+  await page.route(`${API}/auth/delete`, (route) => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.fallback();
+    mocked.add(req);
+    answered++;
+    return route.fulfill({ status: 504, contentType: "text/html", headers: { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true" }, body: "<h1>504 Gateway Time-out</h1>" });
+  });
+  await go(page, "/settings");
+  await page.locator("#account").getByRole("button", { name: W.deleteButton }).click();
+  const dlg = page.getByRole("dialog", { name: W.deleteTitle });
+  await dlg.getByRole("textbox").fill("sample");
+  await dlg.getByRole("button", { name: W.deleteConfirm }).click();
+  const alert = dlg.getByRole("alert");
+  await alert.waitFor();
+  check(answered === 1, t("one request, answered by the script"));
+  check((await alert.innerText()).trim() === W.deleteUnclear, t(`announced (role=alert): "${W.deleteUnclear}"`));
+  check((await dlg.getByRole("textbox").getAttribute("aria-describedby")) === (await alert.getAttribute("id")), t("the field is described by it"));
+  /** Whether the whole element is on screen with nothing over its top, middle or bottom line. */
+  const whole = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight && [r.top + 2, r.top + r.height / 2, r.bottom - 2].every((y) => el.contains(document.elementFromPoint(r.left + Math.min(r.width / 2, 60), y)));
+  };
+  await alert.scrollIntoViewIfNeeded();
+  check(await alert.evaluate(whole), t("the whole sentence is on screen"));
+  await shot(page, `delete-dialog-unclear-390x700-${theme}`);
+  for (const control of [dlg.getByRole("textbox"), dlg.getByRole("button", { name: "Cancel" }), dlg.getByRole("button", { name: W.deleteConfirm })]) {
+    await control.scrollIntoViewIfNeeded();
+    check(await control.evaluate(whole), t(`${(await control.innerText()) || "the field"} is on screen and uncovered`));
+  }
+  check((await dlg.getByRole("button", { name: W.deleteConfirm }).getAttribute("aria-disabled")) !== "true", t("the buttons work again"));
+  check(errors.length === 0, t(`no console errors${errorBlock(errors)}`));
+  await ctx.close();
 }
 
 // ===================================================================== the exit, with motion on (every other case here runs with reduced motion, where a dialog is unmounted at once)
@@ -772,7 +923,8 @@ for (const [w, h] of SIZES) {
   /** The phone sheet, at 390 with motion on, opened from the Sign in button of /welcome (the phone has no rail). */
   async function sheetWithMotion(theme) {
     const tg = (what) => `exit with motion 390x844 ${theme}: ${what}`;
-    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", null, true);
+    // with making open: while it is closed (the fixture) /welcome has no Sign in button of its own
+    const { ctx, page, errors } = await openContext(390, 844, theme, "guest", (b) => ({ ...b, making: "open" }), true);
     const hits = [];
     page.on("request", (r) => {
       if (/\/auth\/google/.test(r.url())) hits.push(r.url());
@@ -850,7 +1002,7 @@ for (const [w, h] of SIZES) {
     await checkLeaves(page, tg("opened again during its exit, then Esc"), opener);
     // a client move while it is open: the dialog belongs to the page it was opened on, so it leaves, and the first frame that shows it
     // leaving already has the page back (not inert, scrolling again)
-    await go(page, "/");
+    await go(page, "/shelf");
     await page.evaluate(() => window.next.router.push("/welcome"));
     await page.waitForURL("**/welcome");
     await page.locator("main").getByRole("button", { name: "Sign in" }).waitFor();
@@ -875,7 +1027,7 @@ for (const [w, h] of SIZES) {
     await page.locator("main").getByRole("button", { name: "Sign in" }).waitFor();
     await openIt();
     await page.keyboard.press("Escape");
-    await page.evaluate(() => window.next.router.push("/"));
+    await page.evaluate(() => window.next.router.push("/shelf"));
     await page.locator("[role=dialog]").waitFor({ state: "detached", timeout: 300 });
     await page.waitForTimeout(400);
     await checkPageLive(page, tg("a client move during the exit"));
@@ -887,7 +1039,7 @@ for (const [w, h] of SIZES) {
   for (const theme of THEMES) {
     const tg = (what) => `exit with motion 1440x900 ${theme}: ${what}`;
     const { ctx, page, errors } = await openContext(1440, 900, theme, "guest", null, true);
-    await go(page, "/");
+    await go(page, "/shelf");
     const opener = page.locator("aside").getByRole("button", { name: "Sign in" });
     const dlg = page.getByRole("dialog", { name: "Sign in" });
     const openIt = async () => {
@@ -960,7 +1112,7 @@ for (const [w, h] of SIZES) {
       const notWelcomed = (b) => ({ ...b, user: b.user && { ...b.user, welcomed: false } });
       const m = await openContext(1440, 900, theme, "member", notWelcomed, true);
       const hd = m.page.getByRole("dialog", { name: W.handleTitle });
-      await go(m.page, "/");
+      await go(m.page, "/shelf");
       await hd.waitFor({ timeout: 10000 });
       await m.page.waitForTimeout(350);
       await expectWrites(m.page, tm("Esc"), ["POST /auth/me"], async () => {
@@ -989,7 +1141,6 @@ for (const [w, h] of SIZES) {
 {
   const HAPPY = "1299c0bd0f84fc7722eeb820";
   const EDITION = "8bd807c518ebcbba9dc61bee";
-  const STATUS = "#app-content > [role=status]";
   for (const [w, h] of SIZES) {
     for (const kind of ["closed", "failed"]) {
       const tg = (what) => `Back ${w}x${h} ?signin=${kind}: ${what}`;
@@ -997,11 +1148,11 @@ for (const [w, h] of SIZES) {
         const { ctx, page, errors } = await openContext(w, h, "light", "guest");
         const rsc = [];
         page.on("request", (r) => r.url().includes("_rsc") && rsc.push(r.url()));
-        await go(page, `/?signin=${kind}`);
+        await go(page, `/shelf?signin=${kind}`);
         const before = rsc.length;
         await page.waitForTimeout(800);
         check(rsc.length === before, tg(`the clean-up fetched nothing (RSC requests ${before} -> ${rsc.length})`));
-        check((await page.locator(STATUS).innerText()).includes("Sign-in"), tg("the notice is shown"));
+        check((await page.locator(SIGN_IN_NOTICE).innerText()).includes("Sign-in"), tg("the notice is shown"));
         const keys = await page.evaluate(() => (history.state ? Object.keys(history.state) : null));
         check(!!keys && keys.includes("__NA"), tg(`history.state keeps Next's own key (${JSON.stringify(keys)})`));
         check(!page.url().includes("signin"), tg("the address is clean"));
@@ -1013,18 +1164,18 @@ for (const [w, h] of SIZES) {
         check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 0, tg("the book page is shown"));
         await page.goBack();
         await page.waitForTimeout(1200);
-        check(page.url() === `${WEB}/`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
+        check(page.url() === `${WEB}/shelf`, tg(`Back goes to the clean shelf address (${page.url().replace(WEB, "")})`));
         check((await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg("after Back the SHELF is shown, not the book page"));
-        check((await page.locator(STATUS).innerText()) === "", tg("no notice after Back"));
+        check((await page.locator(SIGN_IN_NOTICE).innerText()) === "", tg("no notice after Back"));
         // away to Settings and Back once more
         await page.locator('a[href="/settings"]:visible').first().click();
         await page.waitForURL("**/settings");
         await page.goBack();
         await page.waitForTimeout(800);
-        check(page.url() === `${WEB}/` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
+        check(page.url() === `${WEB}/shelf` && (await page.locator(`[data-vol="${HAPPY}"]`).count()) === 1, tg(`a second Back: the clean address and the shelf (${page.url().replace(WEB, "")})`));
         await page.reload({ waitUntil: "load" });
         await page.waitForTimeout(800);
-        check((await page.locator(STATUS).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
+        check((await page.locator(SIGN_IN_NOTICE).innerText()) === "" && !page.url().includes("signin"), tg("a reload does not repeat the notice"));
         check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
         await ctx.close();
       }
@@ -1075,11 +1226,12 @@ for (const [w, h] of SIZES) {
           await page.waitForTimeout(500);
           check((await page.locator('main input[type="file"]').count()) === 0, tg("/welcome has no file input (no drop zone)"));
           check(!(await pageText(page)).includes("Choose a PDF"), tg('/welcome has no "Choose a PDF"'));
-          const line = who === "guest" ? W.signInToMake : W.soon;
-          check((await page.locator("main", { hasText: line }).count()) >= 1, tg(`/welcome says "${line}" where the drop zone was`));
+          // the fixture's stack is closed: a guest is not asked to sign in for what they could not do then
+          check((await page.locator("main", { hasText: W.soon }).count()) >= 1, tg(`/welcome says "${W.soon}" where the drop zone was`));
+          check(!(await page.locator("main").innerText()).includes(W.signInToMake), tg(`/welcome does not say "${W.signInToMake}" while making is closed`));
           check((await page.getByRole("button", { name: /read (a|the) sample/i }).count()) === 0 && (await page.getByRole("link", { name: /^read a sample$/i }).count()) === 0, tg('/welcome has no "Read a sample" control when no public copy is installed'));
           await expectWrites(page, tg("clicking around /welcome (nothing to press)"), [], async () => {});
-          await go(page, "/");
+          await go(page, "/shelf");
           check((await page.getByRole("button", { name: /read the sample/i }).count()) === 0 && (await page.getByRole("link", { name: /read the sample/i }).count()) === 0, tg("the shelf has no sample card"));
           check(errors.length === 0, tg(`no console errors${errorBlock(errors)}`));
           await ctx.close();
@@ -1087,12 +1239,12 @@ for (const [w, h] of SIZES) {
         // ---- a public copy is installed: "Read a sample" is a link to its reader, never a button, and a click sends no write
         {
           const { ctx, page, errors } = await openContext(w, h, theme, who);
-          await ctx.route(`${API}/samples`, async (route) => {
+          await ctx.route(`${API}/samples`, untilClosed(async (route) => {
             if (route.request().method() !== "GET") return route.fallback();
             const res = await route.fetch();
             const list = await res.json();
             return route.fulfill({ response: res, json: list.map((x) => (x.id === "andersen" ? { ...x, installed: true, book_id: HAPPY, edition_id: EDITION } : x)) });
-          });
+          }));
           await go(page, "/welcome");
           await page.waitForTimeout(800);
           const link = page.getByRole("link", { name: /^read a sample$/i });
@@ -1109,10 +1261,10 @@ for (const [w, h] of SIZES) {
           await ctx.close();
         }
       }
-      // ---- the member's line on the shelf stays on a phone (it was hidden at 820 px and below)
+      // ---- the member's line on the shelf (where the limits of a PDF would be) stays on a phone
       {
         const { ctx, page } = await openContext(w, h, theme, "member");
-        await go(page, "/");
+        await go(page, "/shelf");
         const line = page.getByText(W.soon, { exact: true });
         check((await line.count()) === 1 && (await line.first().isVisible()), `member ${w}x${h} ${theme}: the shelf says "${W.soon}" and it is visible`);
         const fs = (await line.count()) ? await line.first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize)) : 0;

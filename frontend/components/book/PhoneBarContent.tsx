@@ -1,9 +1,12 @@
 import type { ReactNode } from "react";
 import type { BookDetail, EditionDetail } from "@/lib/api";
 import { stageLine } from "@/lib/words";
-import { PaidLineCover, PaidLineSlot, PaidLineText } from "@/components/ui";
+import { PaidLineCover, PaidLineSlot, PaidLineText, cx } from "@/components/ui";
 import type { Choice } from "./bookLogic";
 import { ChoiceTotals } from "./ChooseSections";
+import type { FreeView } from "./FreePages";
+import { blockRow } from "./freeLogic";
+import { ONLY_OURS, oneWay, type Ways } from "./goOn";
 import { PlanReviewBarButton } from "./PlanReview";
 import type { PhoneBarKind } from "./phoneBar";
 import { RunBar, type Pending, type RunState } from "./RunPanel";
@@ -26,12 +29,25 @@ export interface PhoneBarContentProps {
   held?: boolean;
   /** The words of a check that holds the bar's paid button, or its result, short, for the bar's status line (where "Press again" shows). */
   heldLine?: string | null;
-  onApprove: () => void;
+  onApprove: (on?: "own" | "ours") => void;
   runState: RunState | null;
   readHref: string;
   readLabel: string;
   stopping: boolean;
   onStop: () => void;
+  /** A member's free pages; null for the site owner. */
+  free?: FreeView | null;
+  /** A plan that the person's own key made is drawn on that key. */
+  ways?: Ways;
+}
+
+/** The short reason in the place of the bar's paid button, in a box of the button's height. The whole reason is in the page. */
+export function BarReason({ size, children }: { size: "sm" | "lg"; children: ReactNode }) {
+  return (
+    <p className={cx(styles.barReason, size === "lg" && styles.barReasonLg)} aria-hidden="true">
+      {children}
+    </p>
+  );
 }
 
 /**
@@ -57,6 +73,8 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
   if (!p.edition) return null;
   if (p.kind === "review") {
     const edition = p.edition;
+    const on = oneWay(p.ways ?? ONLY_OURS);
+    const reason = on === "own" ? null : on === "ours" ? blockRow(p.free?.block ?? null, p.free?.state?.limit, p.free?.now) : on;
     // a refused press of Draw the pages, and a check of one, show their line in place of the status sentence: the bar keeps its height
     return (
       <PaidLineSlot>
@@ -65,11 +83,11 @@ export function PhoneBarContent(p: PhoneBarContentProps) {
             <p className={styles.barStatus} aria-hidden="true">
               {line ? <PaidLineText>{line}</PaidLineText> : p.heldLine ? p.heldLine : stageLine("awaiting_plan_review", edition.pages, edition.page_total || edition.pages.length)}
             </p>
-            <PlanReviewBarButton pending={p.pending} onApprove={p.onApprove} held={p.held} />
+            {reason ? <BarReason size="sm">{reason}</BarReason> : <PlanReviewBarButton key={on} own={on === "own"} pending={p.pending} onApprove={() => p.onApprove(on === "own" ? "own" : "ours")} held={p.held} />}
           </>
         )}
       </PaidLineSlot>
     );
   }
-  return <RunBar kind={p.kind} edition={p.edition} state={p.runState ?? "drawing"} readHref={p.readHref} readLabel={p.readLabel} stopping={p.stopping} pending={p.pending} onStop={p.onStop} />;
+  return <RunBar kind={p.kind} edition={p.edition} state={p.runState ?? "drawing"} readHref={p.readHref} readLabel={p.readLabel} stopping={p.stopping} pending={p.pending} onStop={p.onStop} free={p.free} />;
 }

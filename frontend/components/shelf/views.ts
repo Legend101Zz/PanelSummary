@@ -1,4 +1,4 @@
-import type { BookAccess, LibraryBook } from "@/lib/api";
+import type { BookAccess } from "@/lib/api";
 import type { MeState } from "@/lib/me";
 
 /**
@@ -8,27 +8,29 @@ import type { MeState } from "@/lib/me";
  */
 const unknown = (me: Pick<MeState, "status">): boolean => me.status !== "ready";
 
-/** The shelf at `/`: the maker's own, the one stand of public manga (a guest, or a member with no books yet), or a member's own books. */
-export type ShelfView = "loading" | "maker" | "member-empty" | "member" | "guest";
+/** The shelf: the maker's own, a member's (what they saved, and what they made while making was open), or a guest's one stand of public manga. */
+export type ShelfView = "loading" | "maker" | "member" | "guest";
 
-export function shelfView(me: Pick<MeState, "status" | "user" | "canMake">, books: readonly LibraryBook[]): ShelfView {
+export function shelfView(me: Pick<MeState, "status" | "user" | "canMake">): ShelfView {
   if (unknown(me)) return "loading";
   if (me.canMake) return "maker";
-  if (!me.user) return "guest";
-  return books.length === 0 ? "member-empty" : "member";
+  return me.user ? "member" : "guest";
 }
 
-/** The screen at `/upload`: the maker's, the sign-in dialog for a guest where anyone may sign in, or "opens soon". */
+/**
+ * The screen at `/upload`: the maker's, the sign-in dialog for a guest, or "soon": making is closed, or opens soon. A guest is asked to sign in only
+ * where that would let them make manga: anyone may sign in, and the server says that making is open to them.
+ */
 export type MakeView = "loading" | "maker" | "sign-in" | "soon";
 
-export function makeView(me: Pick<MeState, "status" | "user" | "canMake" | "signup">): MakeView {
+export function makeView(me: Pick<MeState, "status" | "user" | "canMake" | "signup" | "making">): MakeView {
   if (unknown(me)) return "loading";
   if (me.canMake) return "maker";
-  if (!me.user && me.signup === "open") return "sign-in";
+  if (!me.user && me.signup === "open" && me.making === "open") return "sign-in";
   return "soon";
 }
 
-/** The book page: the maker's, a reader's, or an owner who may edit but not make (cannot happen in this step: it is a reader's page plus Keep private). */
+/** The book page: the maker's, a reader's, or one who may edit but not make (the site owner on a member's book): a reader's page plus Keep private. */
 export type BookViewKind = "maker" | "owner-no-make" | "visitor";
 
 export function bookView(book: Pick<BookAccess, "can_make" | "can_edit">): BookViewKind {
@@ -41,21 +43,4 @@ export function bookView(book: Pick<BookAccess, "can_make" | "can_edit">): BookV
 export interface LoadError {
   message: string;
   offline: boolean;
-}
-
-/**
- * What the one stand of public manga shows, for a guest (their own list is the public list) and for a member with no books
- * (the public list is a second request). A list that failed to load is an error with no list: never an empty stand, which
- * would say "No manga to read yet." about a site that has some. The failure of the person's own list shows too.
- */
-export function publicStand<T>(
-  view: "guest" | "member-empty",
-  books: T[] | null,
-  publicBooks: T[] | null,
-  error: LoadError | null,
-  publicError: LoadError | null,
-): { list: T[] | null; error: LoadError | null; loading: boolean } {
-  const list = view === "guest" ? books : publicBooks;
-  const shown = error ?? (view === "member-empty" && list === null ? publicError : null);
-  return { list, error: shown, loading: list === null && !shown };
 }

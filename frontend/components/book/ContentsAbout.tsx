@@ -13,14 +13,14 @@ export function Contents({
   book,
   edition,
   parts,
-  canSeeSource = true,
+  canSeeSource,
 }: {
   bookId: string;
   book: BookDetail;
   edition: EditionDetail | null;
   parts?: BookParts | null;
   /** The PDF pages open the source viewer: only for a person who may see the source. For everyone else the row has no PDF words at all. */
-  canSeeSource?: boolean;
+  canSeeSource: boolean;
 }) {
   if (book.sections.length === 0) return null;
   const ranges = seriesRanges(parts, edition);
