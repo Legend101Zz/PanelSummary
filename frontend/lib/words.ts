@@ -1478,7 +1478,7 @@ export interface PrivacySection {
 /** The name of the link to /privacy, in the rail foot and in Settings, About. */
 export const PRIVACY_LINK = "Privacy";
 export const PRIVACY_TITLE = "Privacy";
-export const PRIVACY_UPDATED = "Last updated 24 December 2026.";
+export const PRIVACY_UPDATED = "Last updated 25 December 2026.";
 export const GOOGLE_USER_DATA_POLICY_URL = "https://developers.google.com/terms/api-services-user-data-policy";
 export const ISSUES_URL = `${GITHUB_URL}/issues`;
 

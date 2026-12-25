@@ -36,7 +36,7 @@ export function executeRelayGoal(request: GoalRequest, signal?: AbortSignal, pro
     const { RELAY_URL, TMPDIR } = process.env;
     // The ticket goes through the channel: everybody on the machine can read the arguments of a process.
     const child = fork(program, [], {
-      env: { ...(RELAY_URL ? { RELAY_URL } : {}), ...(TMPDIR ? { TMPDIR } : {}) },
+      env: { WORKER_PID: String(process.pid), ...(RELAY_URL ? { RELAY_URL } : {}), ...(TMPDIR ? { TMPDIR } : {}) },
       execArgv: [`--max-old-space-size=${HEAP_MB}`],
       stdio: ["ignore", "ignore", "pipe", "ipc"], // what it writes can hold the person's words
     });

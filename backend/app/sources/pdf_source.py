@@ -132,7 +132,8 @@ def _counted(text: str) -> int:
 def _page_lines(page: fitz.Page) -> list[tuple[str, float, bool]]:
     """Return (text, max_font_size, starts_block) for each line on a page."""
     out: list[tuple[str, float, bool]] = []
-    data = page.get_text("dict")
+    # Without the pictures: a scanned book has one on each page, and unpacking them took minutes.
+    data = page.get_text("dict", flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES)
     for block in data.get("blocks", []):
         if block.get("type") != 0:
             continue
