@@ -114,7 +114,7 @@ the complete v0.1 run of the same book (60 pages) it is 0.48 → 0.35.
 ## v0.4, step by step (not released yet)
 
 v0.4 is built in steps. Step 2 (sign-in, one library for each person) is live. Step 3 (free pages for members, the feed, drawing with a
-model key of one's own) comes first in this chapter, then step 4 (share links). **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
+model key of one's own) comes first in this chapter, then step 4 (share links) and the first-visit film that goes live with it. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
 the prompts are the ones of before. The numbers below are about the app.
 
 | | Step 2 (2026-12-22) | Step 3 (2026-12-24) | Source |
@@ -205,6 +205,46 @@ The share menu is not in these numbers: 5.3 kB more, loaded when somebody goes f
   The server draws pictures now: one at a time, with up to 0.6 GB of memory while it does, and it keeps up to 200 MB of them.
 - **Not measured.** What the real chat apps show, and how long the live server takes for a picture: step 6 of
   [`docs/v0.4/STEP4-GO-LIVE.md`](v0.4/STEP4-GO-LIVE.md) looks at both, and says what to do when it is 4 s or more. Safari on a real phone (its engine, WebKit 26, was looked at on a Mac in two phone sizes).
+
+### The first-visit film
+
+Who opens the site for the first time in a browser, and is not signed in, sees 17 seconds of what it does, over the feed. No judged run: the goals, the prompts and
+the page art are the ones of before.
+
+| | Step 4 without it | With it (2026-12-25) | Source |
+|---|---|---|---|
+| Frontend tests | 3,610 in 166 files | 3,704 in 175 files | `vitest run` |
+| Backend, agent worker, agent runtime | 2,780, 331 and 143 | not touched | |
+| Checks of the film in a real browser | — | 285 in Chrome and 276 in WebKit (Safari's engine). Six fail in both: the film does not wait for its own style file (below) | `scripts/look/intro-check.mjs`, its last line |
+| The same on the production build | — | 271 in Chrome, the same six fail; `csp` 720 and `share-check` 320, none fails | the same with `--built`; `csp-check.mjs`, `share-check.mjs` |
+| Faults put into the film on purpose | — | 13 of 13 found by the check | by hand |
+
+**What the browser loads for a page** (as above; the three builds were made one after the other on the same Mac):
+
+| Page | Without it | With it | Change, exactly |
+|---|---|---|---|
+| The feed | 168 kB | 170 kB | +1.54 kB |
+| Settings, with "Watch the intro" | 175 kB | 176 kB | +1.34 kB |
+| A book | 209 kB | 210 kB | +0.57 kB |
+| Add a book | 164 kB | 165 kB | +0.55 kB |
+| Welcome | 167 kB | 168 kB | +0.55 kB |
+| The shelf, the reader, the PDF viewer, a shared page | 184, 191, 160, 191 kB | the same | +0.55 to 0.57 kB |
+| Privacy | 107 kB | 107 kB | +0.11 kB |
+
+**What a first visitor loads for the film**, once, on top of the feed: **155.1 kB** (its limit is 170). Everybody else loads none of it.
+
+| Pictures | Lettering | Script | Style | The example's page, fetched ahead |
+|---|---|---|---|---|
+| 130.1 kB | 10.0 kB | 7.3 kB | 6.3 kB | 1.4 kB |
+
+- **Better.** A new visitor is told what the site does before a stranger's manga stands there without a word. It plays by itself in 17.0 s, and one press ends it.
+- **The same.** The feed loads behind the film as before. A link to a manga, a shared page and a person who is signed in get no film.
+- **Worse.** The feed is 1.5 kB larger for everybody, nearly every other page 0.6 kB, and a first visit loads 155 kB more. Somebody who is signed in sees plain paper for a moment on their first
+  visit with a new browser, until the server has said who they are.
+- **Known fault.** When the film's style file is late, the paper stays for as long as it takes and not for 4 seconds at most; when it is lost, the film plays without
+  its look.
+- **Not measured.** A real phone and the real Safari (its engine was looked at on a Mac, in six sizes). A slow mobile network. Whether people watch it to the end:
+  the site counts no such thing.
 
 ## Details by book
 
