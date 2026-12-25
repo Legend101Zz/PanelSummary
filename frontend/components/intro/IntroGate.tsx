@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { inertTheRest } from "@/components/account/modalBehind";
 import { makeHref } from "@/components/shell/nav";
-import { introSeen, keepIntroSeen, playsFor, playsHere } from "@/lib/intro";
+import { canKeepIntro, introSeen, keepIntroSeen, playsFor, playsHere } from "@/lib/intro";
 import { useMe } from "@/lib/me";
 import { INTRO } from "@/lib/words";
 import { LIMIT_MS, loadIntro, type Intro } from "./introFile";
@@ -70,7 +70,7 @@ export function IntroGate() {
     if (decided) return;
     decided = true;
     const loaded = loadedWith();
-    if (playsHere({ pathname: "/feed", search, loaded, seen: introSeen(), used: usedBefore(loaded) })) setNow("cover");
+    if (playsHere({ pathname: "/feed", search, loaded, seen: introSeen(), used: usedBefore(loaded) }) && canKeepIntro()) setNow("cover");
   }, [search]);
 
   /** Whether the cover stands. It has one end: what comes after that, also before the next draw, is too late. */

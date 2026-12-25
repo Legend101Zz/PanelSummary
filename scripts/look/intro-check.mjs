@@ -459,8 +459,8 @@ await part("play", async () => {
 });
 
 // ---------------------------------------------------------------------------- gate
-/** A visit after which there must have been no film. `paper`: it may have been there while the site did not know who this is. `loads`: and its files. */
-async function noFilm(tag, { paper = false, note = null, loads = false, keep = false, ...how }) {
+/** A visit after which there must have been no film. `paper`: it may have been there while the site did not know who this is. */
+async function noFilm(tag, { paper = false, note = null, keep = false, ...how }) {
   const tab = await visit(how);
   await tab.page.waitForFunction(() => document.body?.innerText.trim().length > 10); // a link that leads to nothing is a page too
   await sleep(2500);
@@ -468,8 +468,8 @@ async function noFilm(tag, { paper = false, note = null, loads = false, keep = f
   const seen = [...new Set(log.map((l) => l.see))];
   const files = filmFilesOf(tab).length;
   const kept = log.at(-1).note;
-  const good = !seen.some((s) => typeof s === "number") && (paper || !seen.includes("paper")) && seen.includes("page") && log.at(-1).see === "page" && (loads || files === 0) && kept === note;
-  check(good, `gate: ${tag}: no film${paper ? "" : ", and no paper"}${loads ? "" : ", nothing of it is loaded"}, ${note === null ? "no note" : `the note is ${JSON.stringify(note)}`}${good ? "" : ` (seen: ${seen.join(", ")}; ${files} files of the film; note ${JSON.stringify(kept)})`}`);
+  const good = !seen.some((s) => typeof s === "number") && (paper || !seen.includes("paper")) && seen.includes("page") && log.at(-1).see === "page" && files === 0 && kept === note;
+  check(good, `gate: ${tag}: no film${paper ? "" : ", and no paper"}, nothing of it is loaded, ${note === null ? "no note" : `the note is ${JSON.stringify(note)}`}${good ? "" : ` (seen: ${seen.join(", ")}; ${files} files of the film; note ${JSON.stringify(kept)})`}`);
   if (keep) return tab;
   await tab.end(`gate: ${tag}`);
 }
@@ -541,13 +541,9 @@ await part("gate", async () => {
   }
   await noFilm("our server does not say who this is", { server: { wait: { "/auth/me": "lost" } }, paper: true });
   await noFilm("a browser that keeps nothing", {
-    paper: true,
-    loads: true, // the site learns that only when it writes
     before: () => {
-      const keep = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (key, value) {
-        if (key === "ps-intro") throw new Error("full");
-        return keep.call(this, key, value);
+      Storage.prototype.setItem = () => {
+        throw new Error("full");
       };
     },
   });

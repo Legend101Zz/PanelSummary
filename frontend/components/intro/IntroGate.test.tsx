@@ -42,7 +42,7 @@ const ASKING: MeState = { ...GUEST, status: "loading", making: "owner", signup: 
 const MEMBER = { ...GUEST, user: { id: "u1", role: "member" } } as unknown as MeState;
 
 let kept: Map<string, string>;
-let storage: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void };
+let storage: { getItem: (k: string) => string | null; setItem: (k: string, v: string) => void; removeItem: (k: string) => void };
 let heard: Map<string, Set<(e: object) => void>>;
 let page: { visibilityState: string; body: { children: unknown[] } };
 let loaded: string;
@@ -67,7 +67,7 @@ beforeEach(() => {
   for (const name of ["IntersectionObserver", "ResizeObserver"]) vi.stubGlobal(name, class { observe() {} disconnect() {} });
   timers = new Map();
   kept = new Map();
-  storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) };
+  storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v), removeItem: (k) => void kept.delete(k) };
   heard = new Map();
   feed = new El();
   const listen = {
@@ -75,7 +75,7 @@ beforeEach(() => {
     removeEventListener: (type: string, run: (e: object) => void) => void heard.get(type)?.delete(run),
   };
   const { window, document } = emptyPage({
-    window: { ...listen, setTimeout: (run: () => void, ms: number) => (timers.set(++timerIds, { run, ms }), timerIds), clearTimeout: (id: number) => void timers.delete(id), localStorage: { getItem: (k: string) => storage.getItem(k), setItem: (k: string, v: string) => storage.setItem(k, v) }, location: { pathname: "/feed", href: "https://site.test/feed", search: "" } },
+    window: { ...listen, setTimeout: (run: () => void, ms: number) => (timers.set(++timerIds, { run, ms }), timerIds), clearTimeout: (id: number) => void timers.delete(id), localStorage: { getItem: (k: string) => storage.getItem(k), setItem: (k: string, v: string) => storage.setItem(k, v), removeItem: (k: string) => storage.removeItem(k) }, location: { pathname: "/feed", href: "https://site.test/feed", search: "" } },
     document: { ...listen, body: { children: [feed] } },
   });
   page = document as unknown as typeof page;
@@ -339,14 +339,35 @@ describe("the film over the feed", () => {
     expect([file.asked, timers.size]).toEqual([0, 0]);
   });
 
-  it("a browser that keeps no note gets no film", async () => {
+  it("a browser that keeps no note gets neither cover nor film, and nothing of it is loaded", async () => {
+    const [full, forgets] = [() => { throw new Error("full"); }, () => undefined];
+    for (const setItem of [full, forgets]) {
+      storage.setItem = setItem;
+      const g = (await pageLoad())(GUEST);
+      expect([g.nothing(), file.asked, timers.size]).toEqual([true, 0, 0]);
+    }
+  });
+
+  it("one that is full by the time the film is here gets no film: it would come at every visit", async () => {
+    const g = (await pageLoad())(GUEST);
     storage.setItem = () => {
       throw new Error("full");
     };
-    const g = (await pageLoad())(GUEST);
     await g.come();
-    expect(g.nothing()).toBe(true);
-    expect(g.history(Film)).toHaveLength(0);
+    expect([g.nothing(), g.history(Film).length]).toEqual([true, 0]);
+  });
+
+  it("nothing of the try is left in the browser, and nothing is tried where the film can't play", async () => {
+    const g = (await pageLoad())(ASKING);
+    expect([g.cover(), [...kept]]).toEqual([true, []]);
+    const written: string[] = [];
+    storage.setItem = (k) => void written.push(k);
+    kept.set("ps-intro", "seen");
+    (await pageLoad())(GUEST);
+    kept.clear();
+    next.search = "book=b1&page=2";
+    (await pageLoad())(GUEST);
+    expect(written).toEqual([]);
   });
 
   it("a tab in the background waits with it until somebody looks, and leaves it when another tab has shown it by then", async () => {

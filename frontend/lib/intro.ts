@@ -5,6 +5,8 @@ import { withoutMark } from "./pendingSave";
 
 export const INTRO_KEY = "ps-intro";
 const SEEN = "seen";
+/** Never kept: written and taken away again, to see whether this browser keeps anything. */
+const TRY_KEY = "ps-intro-try";
 
 /** Whether this browser has shown the film. A browser that does not let us look counts as one that has: it would play at every visit. */
 export function introSeen(): boolean {
@@ -20,6 +22,18 @@ export function keepIntroSeen(): boolean {
   try {
     window.localStorage.setItem(INTRO_KEY, SEEN);
     return window.localStorage.getItem(INTRO_KEY) === SEEN;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether this browser can keep the note, before anything of the film is shown or loaded. */
+export function canKeepIntro(): boolean {
+  try {
+    window.localStorage.setItem(TRY_KEY, SEEN);
+    const kept = window.localStorage.getItem(TRY_KEY) === SEEN;
+    window.localStorage.removeItem(TRY_KEY);
+    return kept;
   } catch {
     return false;
   }

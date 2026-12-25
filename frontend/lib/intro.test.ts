@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeUser } from "./api";
-import { INTRO_KEY, introSeen, keepIntroSeen, playsFor, playsHere } from "./intro";
+import { canKeepIntro, INTRO_KEY, introSeen, keepIntroSeen, playsFor, playsHere } from "./intro";
 import { newMark } from "./pendingSave";
 import { INTRO } from "./words";
 
@@ -51,7 +51,7 @@ describe("the note that this browser has seen it", () => {
   /** `keeps`: a browser can take a note and not keep it. */
   const storage = (keeps = true) => {
     const kept = new Map<string, string>();
-    return { kept, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void (keeps && kept.set(k, v)) };
+    return { kept, getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void (keeps && kept.set(k, v)), removeItem: (k: string) => void kept.delete(k) };
   };
 
   it("is one entry, ps-intro = seen", () => {
@@ -78,6 +78,25 @@ describe("the note that this browser has seen it", () => {
   it("a note that was taken and is not there afterwards was not kept", () => {
     browser(storage(false));
     expect(keepIntroSeen()).toBe(false);
+  });
+  it("whether a browser can keep it is tried with another key, which is gone at once", () => {
+    const s = storage();
+    const written: string[] = [];
+    browser({ ...s, setItem: (k: string, v: string) => (written.push(k), s.setItem(k, v)) });
+    expect(canKeepIntro()).toBe(true);
+    expect([written.length, written.includes(INTRO_KEY), [...s.kept]]).toEqual([1, false, []]);
+    expect(introSeen()).toBe(false);
+    browser(storage(false));
+    expect(canKeepIntro()).toBe(false);
+    browser({
+      ...storage(),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    });
+    expect(canKeepIntro()).toBe(false);
+    vi.stubGlobal("window", Object.defineProperty({}, "localStorage", { get: () => { throw new Error("SecurityError"); } }));
+    expect(canKeepIntro()).toBe(false);
   });
 });
 
