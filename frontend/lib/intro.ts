@@ -32,9 +32,13 @@ function afterSignIn(loaded: string): boolean {
 }
 
 /**
- * Whether the film plays over this page: for a visitor who has not seen it, over the feed with nothing else in the address. `loaded` is the address that the
- * document was loaded with: SignInNotice and dropSave take their piece out of the address, and then it looks like any other visit.
+ * Whether the film can play over this page, by all that is known before the server has said who this is: over the feed with nothing else in the address, for
+ * a browser without the note, when nobody has used the page yet. `loaded` is the address that the document was loaded with: SignInNotice and dropSave take
+ * their piece out of the address, and then it looks like any other visit.
  */
-export function playsHere({ pathname, search, loaded, me, seen }: { pathname: string; search: string; loaded: string; me: Pick<MeState, "status" | "user">; seen: boolean }): boolean {
-  return !seen && me.status === "ready" && !me.user && pathname === "/feed" && search === "" && !afterSignIn(loaded);
+export function playsHere({ pathname, search, loaded, seen, used }: { pathname: string; search: string; loaded: string; seen: boolean; used: boolean }): boolean {
+  return !seen && !used && pathname === "/feed" && search === "" && !afterSignIn(loaded);
 }
+
+/** And whether it does for this person: only for a visitor. null while the server has not said who this is; no when it does not answer. */
+export const playsFor = (me: Pick<MeState, "status" | "user">): boolean | null => (me.status === "loading" ? null : me.status === "ready" && !me.user);

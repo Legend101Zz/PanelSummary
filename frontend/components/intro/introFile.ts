@@ -2,7 +2,7 @@ import type { ComponentType } from "react";
 import type { FilmProps } from "./Film";
 
 /** What does not come in this time is not waited for. */
-const LIMIT_MS = 4000;
+export const LIMIT_MS = 4000;
 
 function inTime<T>(work: Promise<T>): Promise<T> {
   let timer = 0;

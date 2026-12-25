@@ -1,5 +1,6 @@
 import "react"; // before the first `pageLoad`: its hooks have to be those of the stage that is imported here
-import type { ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MeState } from "@/lib/me";
 import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
@@ -26,6 +27,7 @@ const Film = (_: FilmProps) => null;
 /** The film's own file: how often it was asked for, and when it comes. */
 const file = vi.hoisted(() => ({ asked: 0, come: (_: string | null) => undefined as void, fail: () => undefined as void }));
 vi.mock("./introFile", () => ({
+  LIMIT_MS: 4000,
   loadIntro: () => {
     file.asked++;
     return new Promise((resolve, reject) => {
@@ -44,6 +46,8 @@ let storage: { getItem: (k: string) => string | null; setItem: (k: string, v: st
 let heard: Map<string, Set<(e: object) => void>>;
 let page: { visibilityState: string; body: { children: unknown[] } };
 let loaded: string;
+/** The timers of the window that have not run. */
+let timers: Map<number, { run: () => void; ms: number }>;
 
 class El {
   attrs = new Set<string>();
@@ -53,6 +57,7 @@ class El {
   removeAttribute = (k: string) => void this.attrs.delete(k);
 }
 let feed: El;
+let timerIds = 0;
 
 beforeEach(() => {
   next.search = "";
@@ -60,6 +65,7 @@ beforeEach(() => {
   Object.assign(file, { asked: 0 });
   feedAsked.times = 0;
   for (const name of ["IntersectionObserver", "ResizeObserver"]) vi.stubGlobal(name, class { observe() {} disconnect() {} });
+  timers = new Map();
   kept = new Map();
   storage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => void kept.set(k, v) };
   heard = new Map();
@@ -69,13 +75,14 @@ beforeEach(() => {
     removeEventListener: (type: string, run: (e: object) => void) => void heard.get(type)?.delete(run),
   };
   const { window, document } = emptyPage({
-    window: { ...listen, localStorage: { getItem: (k: string) => storage.getItem(k), setItem: (k: string, v: string) => storage.setItem(k, v) }, location: { pathname: "/feed", href: "https://site.test/feed", search: "" } },
+    window: { ...listen, setTimeout: (run: () => void, ms: number) => (timers.set(++timerIds, { run, ms }), timerIds), clearTimeout: (id: number) => void timers.delete(id), localStorage: { getItem: (k: string) => storage.getItem(k), setItem: (k: string, v: string) => storage.setItem(k, v) }, location: { pathname: "/feed", href: "https://site.test/feed", search: "" } },
     document: { ...listen, body: { children: [feed] } },
   });
   page = document as unknown as typeof page;
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", document);
   vi.stubGlobal("HTMLElement", El);
+  vi.stubGlobal("navigator", { userActivation: { hasBeenActive: false } });
   vi.stubGlobal("performance", { getEntriesByType: () => [{ name: loaded, type: "navigate" }], now: () => 0 });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -106,12 +113,20 @@ async function pageLoad() {
   };
 }
 const note = () => kept.get("ps-intro") ?? null;
-const does = (type: string) => heard.get(type)?.forEach((run) => run({ type }));
+/** Something happens in the window. Says whether it was taken away from everybody else on the page. */
+const does = (type: string, over: object = {}) => {
+  let taken = false;
+  const event = { type, repeat: false, detail: 1, preventDefault: () => undefined, stopImmediatePropagation: () => void (taken = true), ...over };
+  heard.get(type)?.forEach((run) => run(event));
+  return taken;
+};
+/** The 4 s are over. */
+const later = () => [...timers].filter(([, t]) => t.ms === 4000).map(([id, t]) => (timers.delete(id), t.run()));
 
 describe("the film over the feed", () => {
-  it("nothing before the server has said who this is; then a cover at once, and the film when it is here. The note is written with the film, not before", async () => {
+  it("a cover from the first draw in the browser, before the server has said who this is, and the film when it is here. The note is written with the film, not before", async () => {
     const g = (await pageLoad())(ASKING);
-    expect([g.nothing(), file.asked]).toEqual([true, 0]);
+    expect([g.cover(), file.asked, note()]).toEqual([true, 0, null]);
     g.answer(GUEST);
     expect([g.cover(), file.asked, note()]).toEqual([true, 1, null]);
     await g.come();
@@ -120,6 +135,100 @@ describe("the film over the feed", () => {
     g.film()!.onClose();
     g.draw();
     expect(g.nothing()).toBe(true);
+  });
+
+  it("the server draws nothing of it, and the first draw in the browser is the same", async () => {
+    vi.resetModules();
+    const { IntroGate } = await import("./IntroGate");
+    vi.stubGlobal("window", undefined);
+    vi.stubGlobal("document", undefined);
+    expect(renderToStaticMarkup(createElement(IntroGate))).toBe("");
+  });
+
+  it("the answer takes the cover away in the same draw when it is not for them: signed in, or no answer from the server. Nothing of the film was loaded", async () => {
+    for (const me of [MEMBER, { ...GUEST, status: "offline" } as MeState]) {
+      const g = (await pageLoad())(ASKING);
+      expect(g.cover()).toBe(true);
+      g.answer(me);
+      expect([g.nothing(), file.asked, note()]).toEqual([true, 0, null]); // (the note of a signed-in person is for reportMe, lib/me.tsx)
+      g.answer(GUEST);
+      expect([g.nothing(), file.asked]).toEqual([true, 0]);
+    }
+  });
+
+  it("4 s for everything together, from the cover on: an answer that takes longer, or files that do, are the feed without a note", async () => {
+    const silent = (await pageLoad())(ASKING);
+    expect(later()).toHaveLength(1);
+    silent.draw();
+    expect(silent.nothing()).toBe(true);
+    silent.answer(GUEST);
+    expect([silent.nothing(), file.asked]).toEqual([true, 0]);
+
+    const slow = (await pageLoad())(ASKING);
+    slow.answer(GUEST); // the answer does not start the time again
+    expect([timers.size, file.asked]).toEqual([1, 1]);
+    later();
+    slow.draw();
+    await slow.come();
+    expect([slow.nothing(), slow.history(Film).length, note()]).toEqual([true, 0, null]);
+
+    // files that come between the end of the time and the next draw
+    const between = (await pageLoad())(GUEST);
+    later();
+    await between.come();
+    expect([between.nothing(), note()]).toEqual([true, null]);
+
+    // and once the film is here no time runs
+    const g = (await pageLoad())(GUEST);
+    await g.come();
+    expect([!!g.film(), timers.size]).toEqual([true, 0]);
+  });
+
+  it("a press on the cover is for nobody: it does not turn the film off, and its click does nothing on what stands there when the finger leaves", async () => {
+    const g = (await pageLoad())(ASKING);
+    does("pointerdown");
+    g.answer(GUEST);
+    await g.come();
+    expect(g.film()).toBeTruthy();
+    expect(does("click")).toBe(true);
+    does("pointerdown"); // the next one is for the film
+    expect(does("click")).toBe(false);
+
+    // a finger that slid away made no click: a key on a button of the feed is not taken for it
+    kept.clear();
+    const other = (await pageLoad())(ASKING);
+    does("pointerdown");
+    other.answer(MEMBER);
+    expect(does("click", { detail: 0 })).toBe(false);
+  });
+
+  it("nor is a key: neither the press nor its repeats, when the cover has gone, reach the film or the feed. The next press does", async () => {
+    for (const who of [GUEST, MEMBER]) {
+      kept.clear();
+      const g = (await pageLoad())(ASKING);
+      expect(does("keydown", { key: "ArrowDown", code: "ArrowDown" })).toBe(true);
+      g.answer(who);
+      if (who === GUEST) await g.come();
+      expect([!!g.film(), g.cover()]).toEqual([who === GUEST, false]);
+      expect(does("keydown", { key: "ArrowDown", code: "ArrowDown", repeat: true })).toBe(true);
+      expect(does("keydown", { key: "ArrowDown", code: "ArrowDown" })).toBe(false);
+      expect(does("keydown", { key: "ArrowDown", code: "ArrowDown", repeat: true })).toBe(false);
+      g.leave();
+    }
+  });
+
+  it("Escape ends the cover, and no film comes this time", async () => {
+    const g = (await pageLoad())(ASKING);
+    expect(does("keydown", { key: "Escape", code: "Escape" })).toBe(true);
+    g.draw();
+    expect(g.nothing()).toBe(true);
+    g.answer(GUEST);
+    expect([g.nothing(), file.asked, note()]).toEqual([true, 0, null]);
+    // and when the film is on its way already
+    const late = (await pageLoad())(GUEST);
+    does("keydown", { key: "Escape", code: "Escape" });
+    await late.come();
+    expect([late.nothing(), late.history(Film).length, note()]).toEqual([true, 0, null]);
   });
 
   it("the feed behind it loads as if there were no film: it has asked and has its cards while the film is still on its way", async () => {
@@ -160,11 +269,18 @@ describe("the film over the feed", () => {
     expect((await pageLoad())(GUEST).cover()).toBe(true);
   });
 
-  it.each(["pointerdown", "wheel", "keydown"])("somebody who has used the feed already (%s) gets neither cover nor film this time", async (type) => {
+  it("somebody who pressed something on the server's picture of the feed, before our script ran, gets neither cover nor film this time", async () => {
+    vi.stubGlobal("navigator", { userActivation: { hasBeenActive: true } });
     const g = (await pageLoad())(ASKING);
-    does(type);
     g.answer(GUEST);
     expect([g.nothing(), file.asked, note()]).toEqual([true, 0, null]);
+    // on a page that was loaded elsewhere that press was the way to the feed
+    loaded = "https://site.test/m/b1";
+    expect((await pageLoad())(ASKING).cover()).toBe(true);
+    // a browser that does not say
+    loaded = "https://site.test/feed";
+    vi.stubGlobal("navigator", {});
+    expect((await pageLoad())(ASKING).cover()).toBe(true);
   });
 
   it("goes by the address with which the feed was opened, not by the one that the feed gives itself 300 ms after its first card", async () => {
@@ -191,9 +307,9 @@ describe("the film over the feed", () => {
     expect((await pageLoad())(GUEST).cover()).toBe(true);
   });
 
-  it("not for somebody who is signed in, and not when the server does not answer", async () => {
+  it("no cover at all where it is known already that somebody is signed in, or that the server does not answer: on a way from another page", async () => {
     for (const me of [MEMBER, { ...GUEST, status: "offline" } as MeState]) expect((await pageLoad())(me).nothing()).toBe(true);
-    expect(file.asked).toBe(0);
+    expect([file.asked, timers.size]).toEqual([0, 0]);
   });
 
   it("a browser that keeps no note gets no film", async () => {
@@ -210,7 +326,7 @@ describe("the film over the feed", () => {
     page.visibilityState = "hidden";
     const g = (await pageLoad())(GUEST);
     await g.settle();
-    expect([g.cover(), file.asked, note()]).toEqual([true, 0, null]); // its time runs only while somebody looks
+    expect([g.cover(), file.asked, note(), timers.size]).toEqual([true, 0, null, 0]); // its time runs only while somebody looks
     does("visibilitychange");
     await g.settle();
     expect(file.asked).toBe(0);
@@ -228,6 +344,13 @@ describe("the film over the feed", () => {
     does("visibilitychange");
     await other.settle();
     expect([other.nothing(), other.history(Film).length]).toEqual([true, 0]);
+
+    // who is signed in finds the feed there when they look
+    kept.clear();
+    page.visibilityState = "hidden";
+    const member = (await pageLoad())(ASKING);
+    member.answer(MEMBER);
+    expect([member.nothing(), timers.size]).toEqual([true, 0]);
   });
 
   it("who leaves the feed while it loads has not seen it", async () => {

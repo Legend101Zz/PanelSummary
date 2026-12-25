@@ -1,92 +1,134 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { inertTheRest } from "@/components/account/modalBehind";
 import { makeSlot } from "@/components/shell/nav";
-import { introSeen, keepIntroSeen, playsHere } from "@/lib/intro";
+import { introSeen, keepIntroSeen, playsFor, playsHere } from "@/lib/intro";
 import { useMe } from "@/lib/me";
-import { loadIntro, type Intro } from "./introFile";
+import { LIMIT_MS, loadIntro, type Intro } from "./introFile";
 import styles from "./cover.module.css";
 
-/** Whether this page load has had its decision. It holds as long as the document: whoever comes back to the feed is not asked again. */
+/** Whether this page load has had its decision. It holds as long as the document: whoever comes back to the feed gets no second one. */
 let decided = false;
 
 /** The address that the document was loaded with. The one in the bar has lost its marks by now (SignInNotice, dropSave). */
 const loadedWith = (): string => performance.getEntriesByType("navigation")[0]?.name ?? window.location.href;
 
-/** When a tab that is in the background comes to the front. */
-const lookedAt = () =>
-  new Promise<void>((resolve) => {
-    const look = () => {
-      if (document.visibilityState !== "visible") return;
-      document.removeEventListener("visibilitychange", look);
-      resolve();
-    };
-    document.addEventListener("visibilitychange", look);
-  });
+/** Whether somebody pressed something on the server's picture of the feed before this script ran. On a page that was loaded elsewhere it was the way here. */
+const usedBefore = (loaded: string): boolean => new URL(loaded).pathname === "/feed" && navigator.userActivation?.hasBeenActive === true;
 
-/** The film's paper over the feed while the film loads. For the keys of the feed it is a dialog, and nothing behind it can be reached. */
+/** The film's paper over the feed until the film is here. For the keys of the feed it is a dialog, and nothing behind it can be reached. */
 function Cover() {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => inertTheRest(root.current!), []);
   return createPortal(<div ref={root} className={styles.cover} data-account-modal="" />, document.body);
 }
 
-const USED = ["pointerdown", "wheel", "keydown"] as const;
-
 /**
- * Decides once for each page load, when the server has said who this is, whether the first-visit film plays over the feed (playsHere), and shows it. It stands
- * beside the feed, which loads as if there were no film: when the film cannot begin in time the feed is there, no note is kept, and the next visit tries again.
+ * The first-visit film over the feed, once for each page load. Where it can play (playsHere) its paper lies over the feed from our first moment there, so that
+ * nothing pops over a manga that somebody began to read. It says nothing about who this is. The server's answer does (playsFor): for a visitor the film comes,
+ * for anybody else the paper goes. The feed loads behind it as if there were no film: when the film cannot begin in time the feed is there, no note is kept,
+ * and the next visit tries again.
  */
 export function IntroGate() {
   const me = useMe();
   const search = useSearchParams().toString();
-  /** With what in its address the feed was opened. Soon after, the feed writes the manga on the screen into it. */
-  const [opened] = useState(search);
+  // the server draws nothing, and neither does the first draw here
   const [now, setNow] = useState<"feed" | "cover" | Intro>("feed");
+  const [inView, setInView] = useState(false);
   const [example, setExample] = useState<string | null>(null);
 
-  // Somebody turns out to be signed in: a sign-in in another tab. In this same draw it is gone, before the site's own dialog for them (HandleDialog) comes and
-  // makes everything else on the page inert.
-  if (me.user && now !== "feed") setNow("feed");
+  // Not for this person, or somebody turns out to be signed in while the film plays: a sign-in in another tab. In this same draw it is gone, before the site's
+  // own dialog for them (HandleDialog) comes and makes everything else on the page inert.
+  const theirs = playsFor(me);
+  if (theirs === false && now !== "feed") setNow("feed");
 
-  const here = useRef(false);
-  const used = useRef(false);
+  // Before the browser paints, and with the address of the first draw: soon after, the feed writes the manga on the screen into it.
   useLayoutEffect(() => {
-    here.current = true;
-    const use = () => void (used.current = true);
-    USED.forEach((type) => window.addEventListener(type, use, { capture: true, passive: true }));
+    if (decided) return;
+    decided = true;
+    const loaded = loadedWith();
+    if (playsHere({ pathname: "/feed", search, loaded, seen: introSeen(), used: usedBefore(loaded) })) setNow("cover");
+  }, [search]);
+
+  /** Whether the cover stands. It has one end: what comes after that, also before the next draw, is too late. */
+  const up = useRef(false);
+  const end = (next: "feed" | Intro) => {
+    if (up.current) setNow(next);
+    up.current = false;
+  };
+
+  const cover = now === "cover";
+  useLayoutEffect(() => {
+    if (!cover) return;
+    up.current = true;
+    let timer = 0;
+    // a tab in the background waits: the time runs only while somebody looks
+    const look = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", look);
+      if (introSeen()) return end("feed"); // another tab has shown it meanwhile
+      timer = window.setTimeout(() => end("feed"), LIMIT_MS);
+      setInView(true);
+    };
+    document.addEventListener("visibilitychange", look);
+    look();
     return () => {
-      here.current = false;
-      USED.forEach((type) => window.removeEventListener(type, use, { capture: true }));
+      up.current = false;
+      document.removeEventListener("visibilitychange", look);
+      window.clearTimeout(timer);
+    };
+  }, [cover]);
+
+  // only now: nothing of the film is loaded for somebody who is signed in
+  const wanted = cover && inView && theirs === true;
+  useEffect(() => {
+    if (!wanted) return;
+    loadIntro().then(
+      (intro) => {
+        if (!up.current) return;
+        // the note comes first: a browser that does not keep it would show the film at every visit
+        if (introSeen() || !keepIntroSeen()) return end("feed");
+        end(intro);
+        void intro.example.then(setExample);
+      },
+      () => end("feed"),
+    );
+  }, [wanted]);
+
+  // A press or a key that begins on the cover is for nobody, also when the film or the feed stands there by the time it ends: on a touch screen the click goes to
+  // what is under the finger when it leaves, and a key that is held goes on.
+  useLayoutEffect(() => {
+    let pressed = false;
+    let held: string | null = null;
+    const take = (e: Event) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    const onDown = () => void (pressed = up.current);
+    const onClick = (e: MouseEvent) => {
+      if (pressed && e.detail > 0) take(e); // (0: made by a key or a screen reader)
+      pressed = false;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (up.current) held = e.code;
+      else if (!e.repeat) held = null;
+      if (held !== e.code) return;
+      if (e.key !== "Escape") return e.stopImmediatePropagation(); // the browser may have it: a reload, the way to its own bar
+      take(e);
+      end("feed");
+    };
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("click", onClick, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("click", onClick, true);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, []);
-
-  // before the browser paints: the cover comes with the answer, not after it
-  useLayoutEffect(() => {
-    if (decided || me.status === "loading") return;
-    decided = true;
-    if (used.current || !playsHere({ pathname: "/feed", search: opened, loaded: loadedWith(), me, seen: introSeen() })) return;
-    setNow("cover");
-    const instead = (next: "feed" | Intro) => setNow((was) => (was === "cover" ? next : was));
-    void (async () => {
-      if (document.visibilityState !== "visible") {
-        await lookedAt(); // the time that the film has to come runs only while somebody waits for it
-        if (!here.current || introSeen()) return instead("feed"); // the person has left the feed, or another tab has shown it
-      }
-      try {
-        const intro = await loadIntro();
-        // the note comes first: a browser that does not keep it would show the film at every visit
-        if (!here.current || introSeen() || !keepIntroSeen()) return instead("feed");
-        instead(intro);
-        setExample(await intro.example);
-      } catch {
-        instead("feed");
-      }
-    })();
-  }, [me, opened]);
 
   if (now === "feed") return null;
   if (now === "cover") return <Cover />;

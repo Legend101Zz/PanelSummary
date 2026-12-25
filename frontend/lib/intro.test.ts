@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeUser } from "./api";
-import { INTRO_KEY, introSeen, keepIntroSeen, playsHere } from "./intro";
+import { INTRO_KEY, introSeen, keepIntroSeen, playsFor, playsHere } from "./intro";
 import { newMark } from "./pendingSave";
 import { INTRO } from "./words";
 
@@ -9,7 +9,7 @@ const SITE = "https://site.test";
 const SOMEBODY = { id: "u1", handle: "sample", role: "member" } as unknown as MeUser;
 type Asked = Parameters<typeof playsHere>[0];
 /** A visitor who opens the feed for the first time. */
-const first = (over: Partial<Asked> = {}): Asked => ({ pathname: "/feed", search: "", loaded: `${SITE}/feed`, me: { status: "ready", user: null }, seen: false, ...over });
+const first = (over: Partial<Asked> = {}): Asked => ({ pathname: "/feed", search: "", loaded: `${SITE}/feed`, seen: false, used: false, ...over });
 
 describe("where the first-visit film plays", () => {
   it("over the plain feed, for a visitor who has not seen it", () => {
@@ -18,12 +18,14 @@ describe("where the first-visit film plays", () => {
   it("not a second time", () => {
     expect(playsHere(first({ seen: true }))).toBe(false);
   });
-  it("not before the server has said who this is, and not when it says nothing", () => {
-    expect(playsHere(first({ me: { status: "loading", user: null } }))).toBe(false);
-    expect(playsHere(first({ me: { status: "offline", user: null } }))).toBe(false);
+  it("not when somebody has used the page already", () => {
+    expect(playsHere(first({ used: true }))).toBe(false);
   });
-  it("not for somebody who is signed in", () => {
-    expect(playsHere(first({ me: { status: "ready", user: SOMEBODY } }))).toBe(false);
+  it("only for a visitor: not known before the server has said who this is, no for somebody who is signed in and when the server says nothing", () => {
+    expect(playsFor({ status: "loading", user: null })).toBeNull();
+    expect(playsFor({ status: "ready", user: null })).toBe(true);
+    expect(playsFor({ status: "ready", user: SOMEBODY })).toBe(false);
+    expect(playsFor({ status: "offline", user: null })).toBe(false);
   });
   it("not on another page", () => {
     for (const pathname of ["/shelf", "/upload", "/m/abc", "/s/abc", "/feed/x", "/"]) expect(playsHere(first({ pathname, loaded: SITE + pathname })), pathname).toBe(false);
