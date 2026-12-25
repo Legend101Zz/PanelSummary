@@ -5,6 +5,8 @@ This page is for the person who runs the live server. It takes step 4 of v0.4 li
 - **Share links.** A public manga gets a short address, `/m/...`. A private one can get a secret link, `/s/...`: who has it can read the manga, without
   an account, until its maker turns it off.
 - **Preview pictures.** The API draws the picture that a chat app shows beside a link, at `/api/cards/...`.
+- **The first-visit film.** Who opens the site for the first time in a browser, and is not signed in, sees 17 seconds of what it does, over the feed. It is a
+  part of the screens: it needs nothing from the server and has no step of its own, only item 6 of step 6.
 
 There is no switch for it in the settings. It is open from the moment that step 5 is done.
 
@@ -323,10 +325,30 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
    ```
 
 5. The check of step 2 once more, with a new `<word>`.
+6. **The film**, on a phone and on a computer. Open `https://<the live site>/` in a **new private window**, touch nothing, and look:
+
+   - Paper lies over the page for a moment, then come five scenes: "You drop in a book.", "The AI reads the story.", "Then it draws, panel by panel.", "You read it
+     as manga." and "YOUR TURN!". The first four take 17 seconds, the last one stays. On a computer they are five panels of one page, on a phone each has the
+     whole screen. Hold the phone upright, then once on its side.
+   - "Close" shows the feed, with a manga that can be moved on. Open `https://<the live site>/` once more in the same window: no film.
+   - On the phone, with another new private window: go to another app in the third scene, wait a minute and come back. It is still the third scene.
+   - `https://<the live site>/m/<public id>` in one more new private window: the manga at once, and no film. Nor for the owner, who is signed in.
+
+   **To see it again**, also when signed in: Settings, About, "Watch the intro". Or a new private window. (All private windows that are open at one time count as one
+   browser: close them all first.)
+   - No film, only the feed: somebody pressed something while the page was still loading, or a file took more than 4 seconds. Try once more in a new
+     private window. Still none: Settings, About, "Watch the intro" says whether the film itself can be loaded.
+   - Something is wrong with it: "The film off", below. The site does not need it.
 
 **Undo** Nothing to undo.
 
 ---
+
+# The film off
+
+There is no switch for it on the server. It is one line of code: take `<IntroGate />` out of `frontend/app/(app)/feed/page.tsx` in the `<new release folder>`, build the
+screens again as in step 3, and restart them. Nobody gets the film by itself any more. (Settings, About, "Watch the intro" still shows it to who asks for it: that is
+`<WatchIntro />` in `frontend/components/settings/SettingsScreen.tsx`.) Browsers that have seen it keep their note, and get no second film when the line comes back.
 
 # Pictures off, links stay
 
