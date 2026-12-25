@@ -741,12 +741,30 @@ def test_the_names_of_sections_that_become_text_have_no_half_characters(tmp_path
     bson.encode(parsed.to_dict())
 
 
+def test_the_pictures_of_a_page_are_not_unpacked(monkeypatch, tmp_path):
+    """A scanned book has a large picture on each page, with the text behind it. Unpacking them took 9 minutes for 308 pages, and
+    only the text is used: without the pictures, one second."""
+    with fitz.open() as doc:
+        _write_page(doc, ["Chapter One"], [_paragraph("alpha")])
+        doc[0].insert_image(doc[0].rect, pixmap=fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 60, 80)))
+        _write_page(doc, [], [_paragraph("bravo")])
+        doc.save(tmp_path / "scan.pdf")
+    got, real = [], fitz.Page.get_text
+    monkeypatch.setattr(fitz.Page, "get_text", lambda *args, **more: got.append(real(*args, **more)) or got[-1])
+
+    parsed = parse_pdf(tmp_path / "scan.pdf")
+
+    assert got and [block["type"] for page in got for block in page["blocks"] if block["type"] != 0] == []
+    assert [section.title for section in parsed.sections] == ["Chapter One"]
+    assert _unit_with(parsed, "alpha").text.count("Alpha") == 1 and "Bravo" in "".join(unit.text for unit in parsed.units)
+
+
 def test_the_text_of_a_page_has_no_half_characters():
     """PyMuPDF puts U+FFFD there today. The database must not depend on it."""
     from app.sources.pdf_source import _page_lines
 
     class Page:
-        def get_text(self, _kind):
+        def get_text(self, _kind, flags):
             spans = [{"text": "the \ud83d", "size": 11.0}, {"text": " mill \U0001f600", "size": 11.0}]
             return {"blocks": [{"type": 0, "lines": [{"spans": spans}]}]}
 
