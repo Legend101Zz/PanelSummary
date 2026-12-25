@@ -60,7 +60,8 @@
 .marks [data-play="done"] { background: var(--app-ink); }
 .marks [data-play="done"] b { transform: none; }
 .name { display: none; }
-.top .skip { flex: none; padding: 0 16px; }
+.top .skip, .top .forward { flex: none; padding: 0 16px; }
+.top .forward { margin-left: auto; }
 
 /* ---- a scene */
 .board { position: absolute; inset: 0; }
@@ -290,6 +291,11 @@
   .steps, .actions { width: auto; }
   .steps { gap: calc(10 * var(--s)); }
   .actions { grid-area: 1 / 2 / 3 / 3; align-self: center; margin: 0; padding: 0; }
+}
+
+/* very low, a small phone on its side under the bars of its browser: the sentence is whole, and no part of it under the top line */
+@media (min-aspect-ratio: 1/1) and (max-height: 259.98px) {
+  .line, .fly .line, .draw .line { max-width: 42%; padding: 4px 10px; font-size: 16px; line-height: 1.2; }
 }
 
 /* ---------------------------------------------------------------- wide: a page of five panels */

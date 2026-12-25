@@ -102,10 +102,13 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // the buttons of the last scene come under a finger that was pressing for the scene before
   useLayoutEffect(() => {
     if (!last) return;
-    const hold = holdPresses({ on: (at) => root.current!.contains(at) && !!at.closest("a") });
+    const film = root.current!;
+    // "Next" is gone, and the focus was on it. On the film itself one more Enter presses nothing, and Tab leads to the buttons.
+    if (!film.contains(document.activeElement) && !film.hasAttribute("inert")) film.focus({ preventScroll: true });
+    // the buttons of this scene come under a finger that was pressing for the scene before
+    const hold = holdPresses({ on: (at) => film.contains(at) && !!at.closest("a") });
     hold.changed();
     return hold.stop;
   }, [last]);
@@ -118,7 +121,7 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
       role="dialog"
       aria-modal="true"
       aria-label={INTRO.label}
-      aria-describedby={spoken}
+      aria-describedby={last ? undefined : spoken} // the focus can come back here then: the text was read already
       tabIndex={-1}
       // the keys of the page behind rest while a dialog with this mark is open (useKeys, anotherModalOpen)
       data-account-modal=""
@@ -136,7 +139,7 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
         ))}
       </ul>
       <p role="status" className="sr-only">
-        {last ? INTRO.over([INTRO.add, ...(other ? [INTRO.example] : []), INTRO.close]) : null}
+        {last ? INTRO.over([INTRO.add, ...(other ? [INTRO.example] : []), INTRO.close]) : reduced && scene > 0 ? INTRO.lines[scene] : null}
       </p>
       <div className={styles.top}>
         <div className={styles.marks} aria-hidden="true">
@@ -149,6 +152,11 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
         <span className={styles.name} aria-hidden="true">
           PanelSummary
         </span>
+        {reduced && !last ? (
+          <Button size="sm" className={styles.forward} onClick={next}>
+            {INTRO.next}
+          </Button>
+        ) : null}
         <Button size="sm" className={styles.skip} onClick={end}>
           {last ? INTRO.close : INTRO.skip}
         </Button>

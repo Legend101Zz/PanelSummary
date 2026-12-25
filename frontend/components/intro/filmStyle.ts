@@ -11,7 +11,8 @@ export const FILM_STYLE = `
 .introfilm-marks [data-play="done"]{background:var(--app-ink)}
 .introfilm-marks [data-play="done"] b{transform:none}
 .introfilm-name{display:none}
-.introfilm-top .introfilm-skip{flex:none;padding:0 16px}
+.introfilm-top .introfilm-skip,.introfilm-top .introfilm-forward{flex:none;padding:0 16px}
+.introfilm-top .introfilm-forward{margin-left:auto}
 .introfilm-board{position:absolute;inset:0}
 .introfilm-scene{position:absolute;inset:0}
 .introfilm-scene[data-play="none"]{display:none}
@@ -122,6 +123,9 @@ export const FILM_STYLE = `
 .introfilm-steps{gap:calc(10 * var(--s))}
 .introfilm-actions{grid-area:1 / 2 / 3 / 3;align-self:center;margin:0;padding:0}
 }
+@media (min-aspect-ratio:1/1) and (max-height:259.98px){
+.introfilm-line,.introfilm-fly .introfilm-line,.introfilm-draw .introfilm-line{max-width:42%;padding:4px 10px;font-size:16px;line-height:1.2}
+}
 @media (min-width:821px) and (min-height:560px){
 .introfilm-film{--head:max(9%,76px)}
 .introfilm-top{top:0;left:2.2%;right:2.2%;height:calc(var(--head) - 5px);padding:0}
@@ -228,6 +232,7 @@ const styles = {
   marks: "introfilm-marks",
   name: "introfilm-name",
   skip: "introfilm-skip",
+  forward: "introfilm-forward",
   board: "introfilm-board",
   scene: "introfilm-scene",
   edge: "introfilm-edge",

@@ -125,11 +125,17 @@ function play(over: Partial<FilmProps> = {}) {
       const e = event({ target });
       const through = pressOn(target);
       if (through) {
-        if (target === controls[0]) (s.all(Button)[0].props.onClick as (e: object) => void)(e); // the first one is Skip
+        if (target === controls[0]) (s.all(Button).find((b) => [INTRO.skip, INTRO.close].includes(b.props.children as "Skip"))!.props.onClick as (e: object) => void)(e);
         root().props.onClick(e);
       }
       s.draw();
       return through && e.preventDefault.mock.calls.length === 0;
+    },
+    /** A press of "Next". */
+    next() {
+      const button = s.all(Button).find((b) => b.props.children === INTRO.next)!;
+      (button.props.onClick as (e: object) => void)(event());
+      s.draw();
     },
     key(key: string, over: object = {}) {
       const e = event({ key, ...over });
@@ -274,6 +280,55 @@ describe("the scenes", () => {
     f.click();
     f.pass(60_000);
     expect(f.scene()).toBe(2);
+  });
+});
+
+describe("without motion", () => {
+  beforeEach(() => void (reduced = true));
+  const news = (f: ReturnType<typeof play>) => f.html().match(/<p role="status" class="sr-only">([^<]*)<\/p>/)![1];
+  const buttons = (f: ReturnType<typeof play>) => [...f.html().matchAll(/<button[^>]*>(?:<span>)?([^<]*)/g)].map((m) => m[1]);
+
+  it('"Next" stands beside Skip on the first four scenes, for nothing else says how the film goes on', () => {
+    const f = play();
+    for (let n = 1; n <= 4; n++) {
+      expect([f.scene(), ...buttons(f)]).toEqual([n, INTRO.next, INTRO.skip]);
+      f.next();
+    }
+    expect([f.scene(), ...buttons(f)]).toEqual([5, INTRO.close]);
+    expect(f.onClose).not.toHaveBeenCalled();
+    reduced = false;
+    expect(buttons(play())).toEqual([INTRO.skip]);
+  });
+
+  it("a screen reader hears each new scene, once and politely", () => {
+    const f = play();
+    const said = [news(f)]; // the first one is told with the film itself
+    for (let i = 0; i < 4; i++) {
+      f.next();
+      said.push(news(f));
+    }
+    expect(said).toEqual(["", ...INTRO.lines.slice(1), "The film is over. You can choose: Add a PDF, Read the example first, Close."]);
+  });
+
+  it("the last scene takes the button away, and the focus stays in the film: not on a button that one more Enter would press, and without the whole text again", () => {
+    const f = play();
+    for (let i = 0; i < 3; i++) f.next();
+    expect(f.html()).toContain("aria-describedby=");
+    page.activeElement = page.body; // where the browser leaves it when its button goes
+    f.next();
+    expect(page.activeElement).toBe(f.layer);
+    expect(f.html()).not.toContain("aria-describedby=");
+    // but not away from Skip, nor out of another dialog that lies over the film
+    const [g, other] = [play(), new El("DIV")];
+    page.activeElement = g.controls[0];
+    for (let i = 0; i < 4; i++) g.click();
+    expect(page.activeElement).toBe(g.controls[0]);
+    const h = play();
+    for (let i = 0; i < 3; i++) h.click();
+    h.layer.setAttribute("inert", "");
+    page.activeElement = other;
+    h.click();
+    expect(page.activeElement).toBe(other);
   });
 });
 

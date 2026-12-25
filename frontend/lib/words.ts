@@ -1258,6 +1258,8 @@ export const INTRO = {
   add: "Add a PDF",
   example: "Read the example first",
   skip: "Skip",
+  /** Beside Skip, only for somebody who wants no motion: no scene goes on by itself then. */
+  next: "Next",
   /** What "Skip" says on the last scene: there is nothing left to skip. */
   close: "Close",
   /** For a screen reader, when the last scene comes: `ways` are the names of its buttons. */

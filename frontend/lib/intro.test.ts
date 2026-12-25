@@ -123,6 +123,7 @@ describe("the words of the film", () => {
       add: "Add a PDF",
       example: "Read the example first",
       skip: "Skip",
+      next: "Next",
       close: "Close",
       loading: "Loading.",
       again: "Watch the intro",
