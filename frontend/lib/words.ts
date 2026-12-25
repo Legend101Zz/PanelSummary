@@ -1246,6 +1246,30 @@ export const SHARED = {
   tagLine: (author: string | null | undefined, handle: string | null): string => `Read it as a manga. ${madeByLine(author, handle)}`.trim(),
 } as const;
 
+/** The first-visit film (components/intro/Film.tsx): its five scenes, its buttons, and the button in Settings that plays it again. */
+export const INTRO = {
+  /** The name of the film for a screen reader. */
+  label: "How PanelSummary works",
+  /** One sentence for each of the first four scenes. */
+  lines: ["You drop in a book.", "The AI reads the story.", "Then it draws, panel by panel.", "You read it as manga."],
+  turn: "YOUR TURN!",
+  /** The second one names the button of the book page. */
+  steps: ["Add a PDF.", 'Press "Generate manga".', "Read while it draws."],
+  add: "Add a PDF",
+  example: "Read the example first",
+  skip: "Skip",
+  /** Beside Skip, only for somebody who wants no motion: no scene goes on by itself then. */
+  next: "Next",
+  /** What "Skip" says on the last scene: there is nothing left to skip. */
+  close: "Close",
+  /** For a screen reader, when the last scene comes: `ways` are the names of its buttons. */
+  over: (ways: string[]) => `The film is over. You can choose: ${ways.join(", ")}.`,
+  /** For a screen reader, while the paper lies over the feed and it is not known yet whether the film comes. */
+  loading: "Loading.",
+  again: "Watch the intro",
+  notLoaded: "The intro could not be loaded. Try again.",
+} as const;
+
 /** The Share button, and the names in its menu that the Privacy page repeats. The other words of the menu are in lib/shareWords.ts, and are loaded with it. */
 export const SHARE = {
   share: "Share",
@@ -1586,7 +1610,7 @@ export const PRIVACY_SECTIONS: readonly PrivacySection[] = [
       ],
       ["There are no tracking or analytics cookies, and no analytics or ads scripts."],
       [
-        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, whether you want to review the plan before drawing, and whose key draws your manga, ours or your own, once you chose these in Settings. The last two go to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last, and goes back to our key for drawing. All the rest stays there, until you clear this site's data in your browser.",
+        "Your browser also keeps a few things in its own storage, on your device: your theme, how the reader shows pages, the last page you read in each manga, whether you were last here signed in and could make manga, and what kind of shelf and book page you saw last (both so that the page does not jump while it loads), whether this browser has seen books on your shelf before, whether this browser has shown you the short film about how the site works, or need not show it because you have signed in here (it does not note which of the two), whether you want to review the plan before drawing, and whose key draws your manga, ours or your own, once you chose these in Settings. The last two go to the server when a drawing starts. When you read on in a manga, the number of that page is part of the address your browser asks for. The others stay on your device. When you sign out or delete your account, your browser forgets whether you were signed in and what kind of shelf and book page you saw last, and goes back to our key for drawing. All the rest stays there, until you clear this site's data in your browser.",
       ],
       [
         "If you press Save and then sign in, your browser remembers that one manga, so that it can be saved when you come back. That works for 10 minutes. Your browser forgets the manga when you are back on this site, or else when you close the tab.",

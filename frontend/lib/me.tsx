@@ -3,6 +3,7 @@
 import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getMe, type FreeState, type MeUser, type OwnKeyRun } from "@/lib/api";
 import { FEATURES } from "@/lib/features";
+import { keepIntroSeen } from "@/lib/intro";
 import { rememberView } from "@/lib/view";
 
 /** What the browser knows about who is signed in. `offline`: the server did not answer; then nobody is shown as signed in. */
@@ -69,10 +70,12 @@ export function meLoader(report: (state: MeData) => void) {
   };
 }
 
-/** Wraps the setter for the provider: a ready answer is remembered (it sizes empty space on the next visit), then handed on. */
+/** Wraps the setter for the provider: a ready answer is remembered (it sizes empty space on the next visit), then handed on. Somebody who is signed in knows the
+ * site: this browser keeps the note of the first-visit film, so that it does not start when they sign out. */
 export function reportMe(set: (s: MeData) => void): (s: MeData) => void {
   return (s) => {
     rememberView(s);
+    if (s.status === "ready" && s.user) keepIntroSeen();
     set(s);
   };
 }

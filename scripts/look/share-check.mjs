@@ -45,7 +45,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { launchChrome, sharingIsOn } from "./kit.mjs";
+import { hasSeenIntro, launchChrome, sharingIsOn } from "./kit.mjs";
 
 const PARTS = ["tags", "alike", "pages", "lost", "headers", "who", "secret", "off", "still", "address", "menu", "shots"];
 const argv = process.argv.slice(2);
@@ -316,6 +316,7 @@ async function open({ width = 1440, height = width < 700 ? 844 : 900, theme = "l
   browser ??= await launchChrome();
   const ctx = await browser.newContext({ viewport: { width, height }, colorScheme: theme, reducedMotion: motion, hasTouch: width < 700 || height < 480, isMobile: width < 700 || height < 480, permissions: ["clipboard-read", "clipboard-write"] });
   if (cookie) await ctx.addCookies([{ name: "ps_session", value: cookie.split("=")[1], domain: WEB.hostname, path: "/", httpOnly: true, sameSite: "Lax" }]);
+  await hasSeenIntro(ctx);
   await ctx.addInitScript(() => {
     window.__moved = [];
     new PerformanceObserver((l) => {

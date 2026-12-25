@@ -1,39 +1,9 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { CloseIcon, IconButton, cx } from "@/components/ui";
+import { inertTheRest, keepTabInside, lockScroll } from "./modalBehind";
 import styles from "./Modal.module.css";
-
-const FOCUSABLE = 'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])';
-/** The controls Tab can reach in the dialog, in order. */
-function focusables(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => !el.hasAttribute("disabled") && el.getClientRects().length > 0);
-}
-
-/** Keep the page still behind the dialog; a scroll bar that goes away leaves its width as padding. Returns the undo. */
-function lockScroll(): () => void {
-  const html = document.documentElement;
-  const gap = window.innerWidth - html.clientWidth;
-  const before = { overflow: html.style.overflow, pad: html.style.paddingRight };
-  html.style.overflow = "hidden";
-  if (gap > 0) html.style.paddingRight = `${gap}px`;
-  return () => {
-    html.style.overflow = before.overflow;
-    html.style.paddingRight = before.pad;
-  };
-}
-
-/** Make everything else in <body> inert (no Tab, no screen reader), except `layer`. Returns the undo. */
-function inertTheRest(layer: HTMLElement): () => void {
-  const done: HTMLElement[] = [];
-  for (const el of Array.from(document.body.children)) {
-    if (!(el instanceof HTMLElement) || el === layer || el.hasAttribute("inert")) continue;
-    if (["SCRIPT", "STYLE", "LINK", "TEMPLATE"].includes(el.tagName)) continue;
-    el.setAttribute("inert", "");
-    done.push(el);
-  }
-  return () => done.forEach((el) => el.removeAttribute("inert"));
-}
 
 /**
  * Where focus goes when a dialog is left with no opener to go back to: the page's <main> (made focusable without joining the Tab order,
@@ -122,22 +92,6 @@ export function Modal({ label, describedBy, onClose, returnFocusTo = null, closi
     if (!closing && !busy) onClose();
   };
 
-  /** Tab and Shift+Tab stay inside the dialog. */
-  function onKeyDown(e: KeyboardEvent<HTMLElement>) {
-    if (closing || e.key !== "Tab") return;
-    const list = focusables(e.currentTarget);
-    if (list.length === 0) {
-      e.preventDefault();
-      return;
-    }
-    const at = list.indexOf(document.activeElement as HTMLElement);
-    const last = list.length - 1;
-    if (e.shiftKey ? at <= 0 : at < 0 || at === last) {
-      e.preventDefault();
-      list[e.shiftKey ? last : 0].focus();
-    }
-  }
-
   return (
     <div ref={layerRef}>
       <div className={styles.scrim} aria-hidden="true" data-closing={closing ? "" : undefined} onClick={close} />
@@ -153,7 +107,7 @@ export function Modal({ label, describedBy, onClose, returnFocusTo = null, closi
         aria-label={label}
         aria-describedby={describedBy}
         tabIndex={-1}
-        onKeyDown={onKeyDown}
+        onKeyDown={closing ? undefined : keepTabInside}
       >
         <span aria-hidden="true" className={styles.handle} />
         <IconButton label="Close" icon={<CloseIcon size={20} strokeWidth={2.4} />} className={styles.close} aria-disabled={busy || undefined} onClick={close} />

@@ -123,6 +123,11 @@ owner's name). The seed writes the session tokens to `.dev/fixture-sessions.json
 script stops with one line that says so. `account-check.mjs` and `visitor-check.mjs` are the ones that also look as a guest and as the member. `kit.mjs` holds what the two
 share (the measuring of a screen, the dialog checks, and `readStack` / `stackProblem`, which read who the stack knows and the visitor books).
 
+**A visitor gets the first-visit film over the feed**, and it would lie over whatever a check looks for there. So every check that opens the feed for somebody
+who is not signed in, by its address, by `/` or by a link, calls `hasSeenIntro(context)` from `kit.mjs` before its first page: a browser that has been here
+before. These are `feed-check`, `shift-check`, `csp-check`, `share-check` and `account-check`; the others never come to the feed as a visitor. Only
+`intro-check.mjs` does without: its browsers have never been here.
+
 ## Start the fixture stack
 
 Run these from the repository root. Port 3100 (web), 8000 (API), 8788 (agent worker) and 27018 (MongoDB) must
@@ -225,6 +230,7 @@ indented lines under the FAIL line, so a hydration error keeps the name of the a
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. On somebody else's manga: the menu in the top bar, by key, a report, the menu at FIN, and where the focus goes when the manga is taken away meanwhile. | `node scripts/look/reader-check.mjs <label> <bookId>` |
 | `feed-check.mjs` | The feed at `/feed`, with a list made up in the browser and the page drawings of the seeded book. Sizes 1440x900, 1366x650, 1100x800, 390x844 and 360x640, light and dark: every control inside the box, at least 44 px, clear of the others and of the tab bar. Fifty manga to the end, by finger and by key: one feed answer and at most two pages at the start, at most three slots with a drawing, no manga twice. The finger (also a hard flick and a slow drag at an exact speed), the wheel and the drag: the card that can be used, its name and the address must be the ones of the slot on the screen, also after the phone was turned and turned back and when the height changes under a finger. Low windows; the page after a very long manga; layout shift with slow answers; every state and its way on; the address, Read and Back; Tab and focus; the motion, and none with reduced motion. Save: the word, "SAVED!" and a refusal in every size and theme, fast presses, and the guest's way through a sign-in (it worked, it failed, it was closed, Back, a reload in the middle, another manga on the screen, somebody else signed in meanwhile), the end of a session, on the card and on FIN; `after=1`. Menu: the three dots and the report's dialog in every size and theme and with doubled text, by key, where the focus goes, one report for one press, each answer that a report can get, and none within 12 s. | `node scripts/look/feed-check.mjs [--only <case>,<case>] [--browser webkit]` (state `done`; the cases: sizes, low, light, hand, turn, long, still, states, place, reach, motion, server, save, menu; in WebKit, by hand: sizes, low, turn without the finger, long, states, place, reach, motion, save, menu) |
+| `intro-check.mjs` | The first-visit film over the feed, in a browser that has never been here: who gets it and where, its times, taps and keys, a tab in the background, late and lost files, reduced motion, six windows by day and by night, doubled text, "Watch the intro" in Settings, and once over the feed of the real server. See "The first-visit film" below. | `node scripts/look/intro-check.mjs [--browser chrome\|webkit] [--only <part>,<part>] [--out <dir>] [--built]` (state `done` for the part `stack`, no state for the others) |
 | `account-check.mjs` | The account screens, as a guest, the owner and a member, at 1440 and 390 px, light and dark: the rail foot and tab bar, the sign-in dialog and sheet, Settings (Account, Privacy), the handle dialog, the two sign-in notices, and the Back button after a notice (a full load of `?signin=closed` or `?signin=failed`, a client move, then Back shows the shelf, or the reader, at its clean address; run it again at every Next.js upgrade). No sideways scroll, targets, text sizes, focus inside a dialog and back, the Google link points at the API's `/auth/google/start`, and exactly the writes each case expects were attempted (all aborted). It never clicks "Continue with Google" while the dialog is live (one pass clicks it while the phone sheet leaves, with `/auth/google/**` aborted and counted). | `node scripts/look/account-check.mjs [--out <dir>]` (state `done` or `complete`; the stack as started with sign-up open) |
 | `answers-check.mjs` | What a screen says when the server's answer is lost, late, a 5xx or not the one it hoped for. `delete`: Delete account answered 401 or done. `switch`: Keep private and "New manga are public" after a lost answer or a 504 (the server is asked again and the switch shows its answer; nothing moves, but "We could not tell whether this was saved..." may add one line under Keep private). `account`: the name and the handle in the same way. `remove`: the Remove dialog opened twice after another account signed in, and when `/auth/me` had failed. `gone`: a book removed in another tab, on its page and on `/upload`. `upload`: a lost answer, a 500, a 503, the two 429s, a 403 and a 401, on `/upload` and `/welcome` (a refusal that is not about the PDF asks for no other one). `offline`: `/auth/me` keeps failing, on the shelf and in Settings. `members`: the site owner on a member's book, with "Stop drawing" while it waits or is drawn, and what stands in its place after the Stop (announced, with the focus). `making`: making is open, by a member's or a guest's answers laid over the fixture's (its stack runs with `MAKING=owner`): the guest's Make button and sign-in, `/upload` before a PDF is chosen (with free pages and without), Settings, Model and key, the shelf and the reader with a manga in line, stopped (also until when the day's free pages are used up), refused, and with no clear answer; and making closed, for a member and a guest. At 390 px light and 1440 px dark. The script answers every write itself, or drops it. | `node scripts/look/answers-check.mjs [--only delete,switch,account,remove,gone,upload,offline,members,making] [--out <dir>]` (state `done`) |
 | `visitor-check.mjs` | What a person who did not make a book sees. As a guest and as a member (Sample Reader), at 1440 and 390 px, light and dark: the shelf (a guest's "Public manga" stand, a member's "Saved from the feed"; a public book with no page drawn yet stands on neither, and its address is the "not here" screen), the finished and the stopped volume picked up, a public book page and the stopped book's page, the reader (a drawn page with the Sources drawer open, the stopped book's pages, FIN), a private book's address (the book page, the reader and the source viewer are the same "not here" screen as an address that is not there, and say nothing of the book) and `/upload`. It fails on any of these texts, in any letter case: Generate manga, Draw the pages, Resume drawing, Retry failed pages, Draw this page again, Continue with the next section, PDF page, MiniMax, "plan ran out", "Drawing stopped with an error.", "Check that the backend is running", MINIMAX_API_KEY, ./start.sh; and on a file input, a Keep private switch or a paid button. At the network, the private book's book, edition, page, PDF and job addresses answer 404 for both (200 for the owner). As the owner: the book page with Keep private in both positions, the private book's own page, the picked-up finished volume. The shelf's spine titles are whole or end in "…" and no "Room for more" shows (`shelfChecks` in `kit.mjs`, also run by `shots.mjs`), and the maker's @handle on a picked-up cover is one line. Same size, overflow and focus checks as `account-check.mjs`. | `node scripts/look/visitor-check.mjs [--out <dir>]` (seed `done` or `complete`, `--with-saves` and **with `--with-visitor-books`**; the stack as started with sign-up open) |
@@ -334,14 +340,14 @@ It runs the gate's checks by name, each with the command line the gate was run w
 its six states), `shift-pages` (`shift-check.mjs --pages shelf,welcome,reader,upload,settings,404`, every other page), the twelve
 press-guard runs (`guard-before`, `guard-choose`, `guard-review`, `guard-stopped`, `guard-partial`, `guard-failed`, `guard-continue`,
 `guard-reading`, `guard-cost`, `scroll-review`, `scroll-choose`), `edge`, `shots`, `bc-partial`, `bc-before`, `bc-choose`, `bc-member-<state>` (eight: a member's page with free pages), `line-choose`,
-`line-nolimits`, `slide-choose`, `pickup`, `pickup-saved`, `upload`, `reader`, `account`, `answers`, `settings`, `errors`, `visitor`, `shelf`, `feed` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
+`line-nolimits`, `slide-choose`, `pickup`, `pickup-saved`, `upload`, `reader`, `account`, `answers`, `settings`, `errors`, `visitor`, `shelf`, `feed`, `intro` and `press`. (`line-choose` is the twelfth guard run. `upload-send` is
 `upload-check.mjs --upload`, which lets the upload through; it runs only when named with `--only`, and needs `LOOK_PDF`. `journey` is
 `journey-check.mjs`; it too runs only when named, and needs a stack with `MAKING=open`. `shelf` is
 `shelf-check.mjs --require-lamp` in Chrome.) They run in that order. In `--only`, `book` stands for
 every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` and `line-*` checks and `slide-choose`), also mixed with other names.
 
 - **What runs together.** A check that reseeds (`shift`, `shift-pages`, the guard runs, `edge`, `journey`), lets a write through (`upload-send`, `journey`), reads the page frame
-  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine), measures swipes (`feed`) or opens the file chooser (`upload`: beside other checks its
+  by frame (`slide-choose`: it can fail falsely when frames are lost on a busy machine), measures swipes (`feed`) or time (`intro`) or opens the file chooser (`upload`: beside other checks its
   Enter on "Choose a PDF" did not open the chooser, in both full runs of PR B, and it passed alone each time) always runs alone: nothing else runs
   while it does. `--only list` prints "(alone)" after each of them.
   The run seeds the state a check needs (`done`, `done` with saves for `shelf` and `pickup-saved`, or with the visitor books too for `visitor`) before it starts, and never while another
@@ -370,6 +376,38 @@ every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` an
   when that check passed), and its last line is `RUN-SET END pass` or
   `RUN-SET END fail`. The exit code is 1 on any FAIL. Each check keeps its own abort rule for requests that write, so nothing here writes
   through the app.
+
+## The first-visit film: `intro-check.mjs`
+
+Opens the feed in browsers that have never been here, and watches frame by frame what is to be seen: the feed, the paper over it, or one of the five scenes. It
+answers for the API itself, with the page art of `backend/samples`, so any web server of this worktree will do. Only the part `stack` asks the server, and that one
+must run with `MAKING=open`: while a visitor could not make a manga there is no film (the part `gate` plays that too). It
+measures time, so it runs alone; the whole of it takes about nine minutes.
+
+```zsh
+node scripts/look/intro-check.mjs                                      # against the fixture stack (MAKING=open), seeded with `done`
+PLAYWRIGHT_BROWSERS_PATH=<folder> node scripts/look/intro-check.mjs --browser webkit
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build && npx next start -p 3150        # nothing listens on 8150
+node scripts/look/intro-check.mjs --built                              # the same without `stack`, and with `wire`
+```
+
+- `--built` is for a production build: only there are the bytes of the film (`wire`, at most 170 kB, in Chrome) and the policy of the site the true ones. A
+  development server is refused.
+- `--only strip` is no check: it takes pictures of the film while it moves, for a person to look at. Every run leaves the finished scenes in all six windows
+  and the scenes with doubled text in `--out`.
+- **Whoever steers a browser counts as somebody who has pressed something** (`navigator.userActivation`), each time the page is asked something, and such a
+  visitor gets no film. So the check gives the page a word of its own for it, but for two cases that ask nothing until the film has been decided on.
+- **A tab of a steered browser can't be put in the background**: neither another tab nor a small window makes it `hidden`. The check plays that too. A real one,
+  on a phone, is for a person to try.
+- **For 400 ms after the film a click reaches nothing** (`frontend/components/intro/holdPresses.ts`): it was meant for the film. A script is quick enough for that. So wait half a
+  second after the end before the next click; a key goes through at once.
+- **`jump`, `sees` and `comesTo` answer whether they got there**, and stop nothing. A row that goes on without looking at the answer can pass on an empty page: use it.
+- **The film's style is no file.** It is written in `frontend/components/intro/film.module.css`, and `node scripts/intro/make-style.mjs` makes text of it, which
+  is in the film's script (`filmStyle.ts`): run that after every change of the CSS (a unit test says so). A CSS file that comes later can be late or lost alone:
+  Next does not wait for it, and React holds the whole page until it is there, longer than the 4 s after which the film is given up. Should the film ever have
+  one again (an `import` of a `.module.css` that the page under it does not have), the rows about its style in `play`, `late`, `settings` and `wire` go red.
+
+Run it after every change to the film, the feed's page, the dialogs or `lib/me.tsx`, and after every update of Next.
 
 ## The policy check: `csp-check.mjs`
 

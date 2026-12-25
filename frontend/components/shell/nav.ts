@@ -30,6 +30,8 @@ const FEED: NavItem = { id: "feed", label: FEED_WORDS.label, href: "/feed" };
 const shelf = (signedIn: boolean): NavItem => ({ id: "shelf", label: shelfLabel(signedIn), href: "/shelf" });
 const SETTINGS: NavItem = { id: "settings", label: "Settings", href: "/settings" };
 const MAKE: NavItem = { id: "make", label: "Make", href: "/upload" };
+/** Where a person begins a manga, when Make is shown to them; else null. A guest is asked to sign in there. */
+export const makeHref = (me: Parameters<typeof makeSlot>[0]): string | null => (makeSlot(me) === "shown" ? MAKE.href : null);
 /** On the phone Settings is "You". It stays Settings until accounts exist. */
 const YOU: NavItem = { id: "settings", label: "You", href: "/settings" };
 

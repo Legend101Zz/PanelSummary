@@ -38,7 +38,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { audit, errorBlock, focusInChecks, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome, untilClosed } from "./kit.mjs";
+import { audit, errorBlock, focusInChecks, hasSeenIntro, lookChecks, pageLiveChecks, pageText, visibleCount, launchChrome, untilClosed } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -188,6 +188,7 @@ async function openContext(w, h, theme, who, edit = null, motion = false) {
       return route.fulfill({ response: res, json: edit(await res.json()) });
     }));
   }
+  await hasSeenIntro(ctx);
   await ctx.addInitScript((t) => {
     try {
       localStorage.setItem("ps-theme", t);
