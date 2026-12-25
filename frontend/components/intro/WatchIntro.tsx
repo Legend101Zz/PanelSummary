@@ -3,7 +3,7 @@
 import { useState, type ComponentType, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { anotherModalOpen } from "@/components/account/deleteAccount";
-import { makeSlot } from "@/components/shell/nav";
+import { makeHref } from "@/components/shell/nav";
 import { Button } from "@/components/ui";
 import { keepIntroSeen } from "@/lib/intro";
 import { useMe } from "@/lib/me";
@@ -44,7 +44,7 @@ export function WatchIntro() {
       <p key={state} className={styles.problem} role={state === "failed" ? "alert" : undefined}>
         {state === "failed" ? INTRO.notLoaded : null}
       </p>
-      {shown ? createPortal(<shown.Film onClose={() => setShown(null)} returnFocusTo={shown.from} add={makeSlot(me) === "shown" ? "/upload" : null} example={example} />, document.body) : null}
+      {shown ? createPortal(<shown.Film onClose={() => setShown(null)} returnFocusTo={shown.from} add={makeHref(me)} example={example} />, document.body) : null}
     </div>
   );
 }

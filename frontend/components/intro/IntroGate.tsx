@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { inertTheRest } from "@/components/account/modalBehind";
-import { makeSlot } from "@/components/shell/nav";
+import { makeHref } from "@/components/shell/nav";
 import { introSeen, keepIntroSeen, playsFor, playsHere } from "@/lib/intro";
 import { useMe } from "@/lib/me";
 import { INTRO } from "@/lib/words";
@@ -152,5 +152,5 @@ export function IntroGate() {
 
   if (now === "feed") return null;
   if (now === "cover") return <Cover inView={inView} />;
-  return createPortal(<now.Film onClose={() => setNow("feed")} add={makeSlot(me) === "shown" ? "/upload" : null} example={example} />, document.body);
+  return createPortal(<now.Film onClose={() => setNow("feed")} add={makeHref(me)} example={example} />, document.body);
 }
