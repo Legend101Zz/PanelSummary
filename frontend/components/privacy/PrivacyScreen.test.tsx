@@ -24,7 +24,7 @@ describe("the Privacy page", () => {
   it("has one h1, Privacy, then the date it was last changed", () => {
     expect(headings(1)).toEqual(["Privacy"]);
     expect(html).toMatch(/<main id="main"/);
-    expect(html.indexOf("Last updated 24 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
+    expect(html.indexOf("Last updated 25 December 2026.")).toBeGreaterThan(html.indexOf("</h1>"));
   });
 
   it("renders every section heading, in order, each labelling its section", () => {
