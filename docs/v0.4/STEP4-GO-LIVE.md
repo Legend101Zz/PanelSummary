@@ -7,7 +7,8 @@ This page is for the person who runs the live server. It takes step 4 of v0.4 li
 - **Preview pictures.** The API draws the picture that a chat app shows beside a link, at `/api/cards/...`.
 - **The first-visit film.** Who opens the site for the first time in a browser, and is not signed in, sees 17 seconds of what it does, over the feed. It is a
   part of the screens: it needs nothing from the server and has no step of its own, only item 6 of step 6. **It shows only while everybody may make a manga**
-  (`MAKING=open` and `SIGNUP_MODE=open`, step 13 of [`STEP3-GO-LIVE.md`](STEP3-GO-LIVE.md)), for it ends with the button "Add a PDF". Until then nobody gets it, and nobody misses it:
+  (`MAKING=open`, step 13 of [`STEP3-GO-LIVE.md`](STEP3-GO-LIVE.md), and `SIGNUP_MODE=open`, which is set since [`STEP2-GO-LIVE.md`](STEP2-GO-LIVE.md); without that line it
+  is `owner`), for it ends with the button "Add a PDF". Until then nobody gets it, and nobody misses it:
   it comes at the first visit after the opening.
 
 There is no switch for the links in the settings. They are open from the moment that step 5 is done.
@@ -340,7 +341,9 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
    **To see it again**, also when signed in: Settings, About, "Watch the intro". Or a new private window. (All private windows that are open at one time count as one
    browser: close them all first.)
-   - No film, only the feed, and Settings in the same window has no "Watch the intro": making or sign-up is closed.
+   - No film, only the feed, and Settings in the same window has no "Watch the intro": making or sign-up is closed. Open
+     `https://<the live site>/api/auth/me` in that window: it has to say `"signup":"open"`, `"google":true` and `"making":"open"`.
+   - The last scene has no "Read the example first": the sample is not installed on this site, or its owner has hidden it. Nothing is broken.
    - No film, only the feed: somebody pressed something while the page was still loading, a file took more than 4 seconds, or this browser keeps nothing for
      any site (it would get the film at every visit, so it gets none). Try once more in a new private window. Still none: Settings, About, "Watch the intro"
      says whether the film itself can be loaded.
