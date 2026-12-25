@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { MeUser } from "./api";
-import { canKeepIntro, INTRO_KEY, introSeen, keepIntroSeen, playsFor, playsHere } from "./intro";
+import { canKeepIntro, INTRO_KEY, introOffered, introSeen, keepIntroSeen, playsFor, playsHere } from "./intro";
 import { newMark } from "./pendingSave";
 import { INTRO } from "./words";
 
@@ -9,7 +9,7 @@ const SITE = "https://site.test";
 const SOMEBODY = { id: "u1", handle: "sample", role: "member" } as unknown as MeUser;
 type Asked = Parameters<typeof playsHere>[0];
 /** A visitor who opens the feed for the first time. */
-const first = (over: Partial<Asked> = {}): Asked => ({ pathname: "/feed", search: "", loaded: `${SITE}/feed`, seen: false, used: false, ...over });
+const first = (over: Partial<Asked> = {}): Asked => ({ search: "", loaded: `${SITE}/feed`, seen: false, used: false, ...over });
 
 describe("where the first-visit film plays", () => {
   it("over the plain feed, for a visitor who has not seen it", () => {
@@ -22,16 +22,27 @@ describe("where the first-visit film plays", () => {
     expect(playsHere(first({ used: true }))).toBe(false);
   });
   it("only for a visitor: not known before the server has said who this is, no for somebody who is signed in and when the server says nothing", () => {
-    expect(playsFor({ status: "loading", user: null })).toBeNull();
-    expect(playsFor({ status: "ready", user: null })).toBe(true);
-    expect(playsFor({ status: "ready", user: SOMEBODY })).toBe(false);
-    expect(playsFor({ status: "offline", user: null })).toBe(false);
+    expect(playsFor({ status: "loading", user: null }, null)).toBeNull();
+    expect(playsFor({ status: "ready", user: null }, "/upload")).toBe(true);
+    expect(playsFor({ status: "ready", user: SOMEBODY }, "/upload")).toBe(false);
+    expect(playsFor({ status: "offline", user: null }, null)).toBe(false);
   });
-  it("not on another page", () => {
-    for (const pathname of ["/shelf", "/upload", "/m/abc", "/s/abc", "/feed/x", "/"]) expect(playsHere(first({ pathname, loaded: SITE + pathname })), pathname).toBe(false);
+  it('only while the site lets this person make a manga: it ends with "Add a PDF". That holds in Settings too, where somebody who is signed in can ask for it', () => {
+    expect(playsFor({ status: "ready", user: null }, null)).toBe(false);
+    expect(introOffered({ status: "ready" }, "/upload")).toBe(true);
+    expect(introOffered({ status: "ready" }, null)).toBe(false);
+    expect(introOffered({ status: "offline" }, null)).toBe(false);
+    expect(introOffered({ status: "loading" }, null)).toBeNull();
   });
   it("not over a link that somebody was sent, nor over any other address with something in it", () => {
     for (const search of ["?book=x", "?book=x&page=3", "?save=x", "?signin=failed", "?x"]) expect(playsHere(first({ search, loaded: `${SITE}/feed${search}` })), search).toBe(false);
+  });
+  it("over an address on which another site has hung its marks: they say where somebody comes from, and nothing about what they want to see", () => {
+    for (const mark of ["utm_source=x", "utm_source=a&utm_medium=b&utm_campaign=c%20d", "fbclid=IwAR0", "gclid=1", "igshid=1", "igsh=1==", "ttclid=1", "twclid=1", "ref=producthunt", "fbclid=1&ref="])
+      expect(playsHere(first({ search: mark, loaded: `${SITE}/feed?${mark}` })), mark).toBe(true);
+    // but not over a manga that was sent on in such an app, nor over anything that only looks like a mark
+    for (const search of ["book=x&fbclid=1", "utm_source=x&book=x", "utm_source=x&x", "xutm_source=1", "refs=1", "utm=1"]) expect(playsHere(first({ search, loaded: `${SITE}/feed?${search}` })), search).toBe(false);
+    expect(playsHere(first({ search: "utm_source=x", loaded: `${SITE}/feed?utm_source=x&signin=failed` }))).toBe(false);
   });
   it("not after a sign-in that came back: the page takes that out of the address, the address it was loaded with still says it", () => {
     for (const back of ["signin=closed", "signin=failed", "x=1&signin=closed", "%73ignin=closed", newMark()]) {

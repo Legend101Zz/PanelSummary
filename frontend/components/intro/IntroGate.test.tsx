@@ -75,7 +75,7 @@ beforeEach(() => {
     removeEventListener: (type: string, run: (e: object) => void) => void heard.get(type)?.delete(run),
   };
   const { window, document } = emptyPage({
-    window: { ...listen, setTimeout: (run: () => void, ms: number) => (timers.set(++timerIds, { run, ms }), timerIds), clearTimeout: (id: number) => void timers.delete(id), localStorage: { getItem: (k: string) => storage.getItem(k), setItem: (k: string, v: string) => storage.setItem(k, v), removeItem: (k: string) => storage.removeItem(k) }, location: { pathname: "/feed", href: "https://site.test/feed", search: "" } },
+    window: { ...listen, setTimeout: (run: () => void, ms: number) => (timers.set(++timerIds, { run, ms }), timerIds), clearTimeout: (id: number) => void timers.delete(id), localStorage: { getItem: (k: string) => storage.getItem(k), setItem: (k: string, v: string) => storage.setItem(k, v), removeItem: (k: string) => storage.removeItem(k) }, location: { origin: "https://site.test", pathname: "/feed", href: "https://site.test/feed", search: "" } },
     document: { ...listen, body: { children: [feed] } },
   });
   page = document as unknown as typeof page;
@@ -308,6 +308,14 @@ describe("the film over the feed", () => {
     loaded = "https://site.test/feed";
     vi.stubGlobal("navigator", {});
     expect((await pageLoad())(ASKING).cover()).toBe(true);
+    // a browser that has no address for the way here: then the one in its bar counts, and the feed goes on in any case
+    for (const name of ["document", "", "https://[", "about:blank"]) {
+      loaded = name;
+      vi.stubGlobal("navigator", { userActivation: { hasBeenActive: true } });
+      expect((await pageLoad())(ASKING).nothing(), name).toBe(true);
+      vi.stubGlobal("navigator", { userActivation: { hasBeenActive: false } });
+      expect((await pageLoad())(ASKING).cover(), name).toBe(true);
+    }
   });
 
   it("goes by the address with which the feed was opened, not by the one that the feed gives itself 300 ms after its first card", async () => {
@@ -445,13 +453,29 @@ describe("the film over the feed", () => {
     expect(g.nothing()).toBe(true);
   });
 
-  it("its two ways on: Add a PDF where a guest could make one after signing in, the example when the server has named it", async () => {
+  it("its two ways on: Add a PDF, and the example when the server has named it. They stay when the server is asked again and does not answer", async () => {
     const g = (await pageLoad())(GUEST);
     await g.come("/books/s1/read?edition=e1&page=1");
     expect(g.film()).toMatchObject({ add: "/upload", example: "/books/s1/read?edition=e1&page=1" });
-    kept.clear();
-    const closed = (await pageLoad())({ ...GUEST, making: "owner" });
-    await closed.come(null);
-    expect(closed.film()).toMatchObject({ add: null, example: null });
+    g.answer({ ...GUEST, status: "offline", making: "owner" } as MeState);
+    expect(g.film()).toMatchObject({ add: "/upload" });
+  });
+
+  it("while a visitor could not make a manga here there is no film, and no note: it comes on the day when the site opens", async () => {
+    for (const closed of [{ making: "owner" }, { signup: "owner" }, { google: false }] as Partial<MeState>[]) {
+      const g = (await pageLoad())(ASKING);
+      expect(g.cover()).toBe(true);
+      g.answer({ ...GUEST, ...closed });
+      expect([g.nothing(), file.asked, note()], JSON.stringify(closed)).toEqual([true, 0, null]);
+    }
+    const open = (await pageLoad())(GUEST);
+    await open.come();
+    expect(open.film()).toBeTruthy();
+  });
+
+  it("comes to somebody whom another site has sent here with its marks on the address", async () => {
+    next.search = "utm_source=x&fbclid=1";
+    loaded = "https://site.test/feed?utm_source=x&fbclid=1";
+    expect((await pageLoad())(ASKING).cover()).toBe(true);
   });
 });

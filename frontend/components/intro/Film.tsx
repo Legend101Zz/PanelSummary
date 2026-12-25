@@ -38,8 +38,9 @@ export interface FilmProps {
   onClose: () => void;
   /** Where the focus goes when the film is over: the control that opened it. */
   returnFocusTo?: HTMLElement | null;
-  /** The addresses of the two buttons on the last scene. null: that button is not there. A press on one changes the page, and does not call `onClose`. */
-  add: string | null;
+  /** The addresses of the two buttons on the last scene. A press on one changes the page, and does not call `onClose`. */
+  add: string;
+  /** null: that button is not there. */
   example: string | null;
 }
 
@@ -55,10 +56,10 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
   const { scene, next, paused } = useFilmClock({ durations: DURATIONS, moving: !reduced });
   const last = scene === DURATIONS.length;
 
-  // the ways on are those of the moment when they come: one that is known later would move the others under a finger
-  const came = useRef<Pick<FilmProps, "add" | "example"> | null>(null);
-  if (last) came.current ??= { add, example };
-  const ways = came.current ?? { add, example };
+  // the buttons are those of the moment when they come: one that is known later would move the others under a finger
+  const came = useRef<{ example: string | null } | null>(null);
+  if (last) came.current ??= { example };
+  const other = came.current?.example;
 
   const over = useRef(false);
   const end = () => {
@@ -144,7 +145,7 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
         ))}
       </ul>
       <p role="status" className="sr-only">
-        {last ? INTRO.over([ways.add && INTRO.add, ways.example && INTRO.example, INTRO.close].filter((way) => way !== null)) : null}
+        {last ? INTRO.over([INTRO.add, ...(other ? [INTRO.example] : []), INTRO.close]) : null}
       </p>
       <div className={styles.top}>
         <div className={styles.marks} aria-hidden="true">
@@ -164,13 +165,11 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
       <div className={styles.board}>
         {SCENES.map((_, i) => (
           <Scene key={i} nth={i} play={playOf(i)}>
-            {ways.add ? (
-              <Button variant="primary" fullWidth href={ways.add} className={styles.action}>
-                {INTRO.add}
-              </Button>
-            ) : null}
-            {ways.example ? (
-              <Button fullWidth href={ways.example} className={styles.action}>
+            <Button variant="primary" fullWidth href={add} className={styles.action}>
+              {INTRO.add}
+            </Button>
+            {other ? (
+              <Button fullWidth href={other} className={styles.action}>
                 {INTRO.example}
               </Button>
             ) : null}

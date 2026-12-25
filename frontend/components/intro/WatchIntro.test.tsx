@@ -39,6 +39,7 @@ function settings(me: MeState = GUEST) {
     ...s,
     opener,
     button: () => s.props(Button)!,
+    offered: () => s.all(Button).length > 0,
     press: () => {
       (s.props(Button)!.onClick as (e: unknown) => void)({ currentTarget: opener });
       s.draw();
@@ -85,6 +86,18 @@ describe("Watch the intro, in Settings", () => {
     expect(s.says()).toBe("");
     await s.settle();
     expect(s.film()).toBeTruthy();
+  });
+
+  it("is offered to whoever can make a manga here, or could after signing in, and to nobody else: the film ends with that", async () => {
+    const [closed, asking] = [{ ...GUEST, making: "owner" } as MeState, { ...GUEST, status: "loading", making: "owner" } as MeState];
+    expect([GUEST, { ...closed, canMake: true, user: MEMBER.user }].map((me) => settings(me as MeState).offered())).toEqual([true, true]);
+    expect([closed, { ...GUEST, signup: "owner" }, MEMBER, asking, { ...asking, status: "offline" }].map((me) => settings(me as MeState).offered())).toEqual([false, false, false, false, false]);
+    // a film that plays is not taken away when the server is asked again and does not answer
+    const s = settings();
+    s.press();
+    await s.settle();
+    s.again({}, [[MeContext, { ...asking, status: "offline" }]]);
+    expect(s.film()).toMatchObject({ add: "/upload" });
   });
 
   it("goes on when somebody signs in meanwhile, and does not open over another dialog", async () => {

@@ -461,11 +461,15 @@ describe("the Account chapter", () => {
 });
 
 describe("About has the first-visit film", () => {
-  it("for everyone: a guest, a member, and when the server did not answer", () => {
-    for (const me of [GUEST, { ...GUEST, user: person }, OFFLINE]) {
-      const h = html(FEATURES, me);
-      const about = h.slice(h.indexOf('<section id="about"'), h.indexOf("</section>", h.indexOf('<section id="about"')));
-      expect(about.match(/<button[^>]*><span>Watch the intro<\/span><\/button>/g)).toHaveLength(1);
-    }
+  const buttons = (me: MeState) => {
+    const h = html(FEATURES, me);
+    const about = h.slice(h.indexOf('<section id="about"'), h.indexOf("</section>", h.indexOf('<section id="about"')));
+    return (about.match(/<button[^>]*><span>Watch the intro<\/span><\/button>/g) ?? []).length;
+  };
+  it("for whoever can make a manga here, or could after signing in", () => {
+    for (const me of [{ ...GUEST, signup: "open", making: "open" }, { ...GUEST, user: person, canMake: true }] as MeState[]) expect(buttons(me)).toBe(1);
+  });
+  it("not while the site does not let them, for the film ends with \"Add a PDF\", nor when the server did not answer", () => {
+    for (const me of [GUEST, { ...GUEST, signup: "open" }, { ...GUEST, user: person }, OFFLINE] as MeState[]) expect(buttons(me)).toBe(0);
   });
 });

@@ -14,8 +14,11 @@ import styles from "./cover.module.css";
 /** Whether this page load has had its decision. It holds as long as the document: whoever comes back to the feed gets no second one. */
 let decided = false;
 
-/** The address that the document was loaded with. The one in the bar has lost its marks by now (SignInNotice, dropSave). */
-const loadedWith = (): string => performance.getEntriesByType("navigation")[0]?.name ?? window.location.href;
+/** The address that the document was loaded with. The one in the bar has lost its marks by now (SignInNotice, dropSave), and counts when the browser says none of ours. */
+function loadedWith(): string {
+  const name = performance.getEntriesByType("navigation")[0]?.name;
+  return name?.startsWith(`${window.location.origin}/`) ? name : window.location.href;
+}
 
 /** Whether somebody pressed something on the server's picture of the feed before this script ran. On a page that was loaded elsewhere it was the way here. */
 const usedBefore = (loaded: string): boolean => new URL(loaded).pathname === "/feed" && navigator.userActivation?.hasBeenActive === true;
@@ -56,13 +59,14 @@ export function IntroGate() {
   const me = useMe();
   const search = useSearchParams().toString();
   // the server draws nothing, and neither does the first draw here
-  const [now, setNow] = useState<"feed" | "cover" | Intro>("feed");
+  const [now, setNow] = useState<"feed" | "cover" | (Pick<Intro, "Film"> & { add: string })>("feed");
   const [inView, setInView] = useState(false);
   const [example, setExample] = useState<string | null>(null);
 
   // The paper goes when the film is not for this person, or the server does not answer. The film itself goes only when somebody turns out to be signed in while it
   // plays: a sign-in in another tab. In this same draw it is gone, before the site's own dialog for them (HandleDialog) comes and makes everything else inert.
-  const theirs = playsFor(me);
+  const make = makeHref(me);
+  const theirs = playsFor(me, make);
   if (now !== "feed" && (now === "cover" ? theirs === false : me.user)) setNow("feed");
 
   // Before the browser paints, and with the address of the first draw: soon after, the feed writes the manga on the screen into it.
@@ -70,12 +74,12 @@ export function IntroGate() {
     if (decided) return;
     decided = true;
     const loaded = loadedWith();
-    if (playsHere({ pathname: "/feed", search, loaded, seen: introSeen(), used: usedBefore(loaded) }) && canKeepIntro()) setNow("cover");
+    if (playsHere({ search, loaded, seen: introSeen(), used: usedBefore(loaded) }) && canKeepIntro()) setNow("cover");
   }, [search]);
 
   /** Whether the cover stands. It has one end: what comes after that, also before the next draw, is too late. */
   const up = useRef(false);
-  const end = (next: "feed" | Intro) => {
+  const end = (next: typeof now) => {
     if (up.current) setNow(next);
     up.current = false;
   };
@@ -106,13 +110,13 @@ export function IntroGate() {
   // only now: nothing of the film is loaded for somebody who is signed in
   const wanted = cover && inView && theirs === true;
   useEffect(() => {
-    if (!wanted) return;
+    if (!wanted || !make) return;
     loadIntro().then(
       (intro) => {
         if (!up.current) return;
         // the note comes first: a browser that does not keep it would show the film at every visit
         if (introSeen() || !keepIntroSeen()) return end("feed");
-        end(intro);
+        end({ Film: intro.Film, add: make });
         void intro.example.then(setExample);
       },
       () => end("feed"),
@@ -153,5 +157,5 @@ export function IntroGate() {
 
   if (now === "feed") return null;
   if (now === "cover") return <Cover inView={inView} />;
-  return createPortal(<now.Film onClose={() => setNow("feed")} add={makeHref(me)} example={example} />, document.body);
+  return createPortal(<now.Film onClose={() => setNow("feed")} add={now.add} example={example} />, document.body);
 }

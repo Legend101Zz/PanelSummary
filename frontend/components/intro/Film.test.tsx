@@ -211,9 +211,9 @@ describe("what a screen reader gets", () => {
   });
 
   it("the line names only the buttons that are there", () => {
-    const f = play({ add: null, example: null });
+    const f = play({ example: null });
     for (let i = 0; i < 4; i++) f.click();
-    expect(f.html()).toContain(">The film is over. You can choose: Close.<");
+    expect(f.html()).toContain(">The film is over. You can choose: Add a PDF, Close.<");
   });
 });
 
@@ -343,8 +343,7 @@ describe("the buttons of the last scene", () => {
     f.again({ example: "/books/b1/read" }); // before the last scene: it is there
     for (let i = 0; i < 3; i++) f.click();
     expect(f.html()).toContain('href="/books/b1/read"');
-    f.again({ add: null, example: null });
-    expect(f.html()).toContain('href="/upload"');
+    f.again({ example: null });
     expect(f.html()).toContain('href="/books/b1/read"');
 
     const late = play({ example: null });
@@ -353,12 +352,12 @@ describe("the buttons of the last scene", () => {
     expect(late.html()).not.toContain(INTRO.example);
   });
 
-  it("are not there without an address", () => {
-    const f = play({ add: null, example: null });
+  it("the example is not there without an address", () => {
+    const f = play({ example: null });
     for (let i = 0; i < 4; i++) f.click();
     expect(f.scene()).toBe(5);
-    expect(f.html()).not.toContain("<a ");
-    expect(f.html()).not.toContain(INTRO.add + "<");
+    expect(f.html().match(/<a /g)).toHaveLength(1);
+    expect(f.html()).not.toContain(INTRO.example);
   });
 
   it("take no press in the first 400 ms: it was meant for the scene before", () => {
