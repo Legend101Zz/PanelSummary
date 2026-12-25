@@ -136,8 +136,9 @@ PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixt
 The Google values are test values: they only make the sign-in link appear (nothing here ever reaches Google), and the stack starts
 with sign-up open to everyone, which is what `account-check.mjs` expects.
 
-`MAKING=owner` closes the making of manga for members. `account-check.mjs`, `answers-check.mjs` and `visitor-check.mjs` read what people see
-while it is closed (`account-check.mjs` stops with one line on any other stack). Two things need `MAKING=open`, which is what `./start.sh` takes
+`MAKING=owner` closes the making of manga for members. `account-check.mjs`, `answers-check.mjs`, `visitor-check.mjs` and `shelf-check.mjs` read what
+people see while it is closed (`account-check.mjs` stops with one line on any other stack; `shelf-check.mjs` waits 30 s for each page of the member, whose
+first row is "Made by you" on an open stack). Two things need `MAKING=open`, which is what `./start.sh` takes
 when nothing is said: `journey-check.mjs`, and the rows of `shift-check.mjs` in which a member can make manga (on a closed stack it leaves those
 rows out and says so). For them, stop the stack and start it again with `MAKING=open`.
 
