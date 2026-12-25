@@ -275,7 +275,8 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
   const listen = (page) => {
     page.setDefaultTimeout(15_000);
     // an answer that did not come is no error of the page; WebKit says it in these words, also of one that the person did not wait for
-    const hear = (text) => /Failed to load resource|net::|due to access control checks/.test(text) || seenHere.errors.push(text.slice(0, 300));
+    // (Next fetches pages ahead and drops them when the page is left; WebKit has ended them before it can, and Next takes that for an error: with or without a film)
+    const hear = (text) => /Failed to load resource|net::|due to access control checks|^Failed to fetch RSC payload for .*Load failed/.test(text) || seenHere.errors.push(text.slice(0, 300));
     page.on("console", (m) => m.type() === "error" && hear(m.text()));
     page.on("pageerror", (e) => hear(String(e)));
     return page;
