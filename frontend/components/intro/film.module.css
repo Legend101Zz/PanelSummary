@@ -457,7 +457,7 @@
 @keyframes pile { from { transform: translateY(120%) rotate(9deg); } }
 @keyframes fan { from { transform: translate(calc((var(--front-x) - var(--x)) * var(--u)), calc((var(--front-y) - var(--y)) * var(--u))) rotate(-7deg); } }
 
-/* 5. The buttons can be seen before they can be pressed (400 ms, Film.tsx). */
+/* 5. The buttons can be seen before they can be pressed (400 ms, holdPresses.ts). */
 .yours[data-play="now"] .title { animation: spring 400ms 80ms backwards; }
 .yours[data-play="now"] .steps li { animation: step 200ms 180ms ease-out backwards; }
 .yours[data-play="now"] .steps li:nth-child(2) { animation-delay: 240ms; }

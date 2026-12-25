@@ -58,6 +58,8 @@ class El {
 }
 let feed: El;
 let timerIds = 0;
+/** The clock of the page. It goes on with each look. */
+let clock = 0;
 
 beforeEach(() => {
   next.search = "";
@@ -83,7 +85,7 @@ beforeEach(() => {
   vi.stubGlobal("document", document);
   vi.stubGlobal("HTMLElement", El);
   vi.stubGlobal("navigator", { userActivation: { hasBeenActive: false } });
-  vi.stubGlobal("performance", { getEntriesByType: () => [{ name: loaded, type: "navigate" }], now: () => 0 });
+  vi.stubGlobal("performance", { getEntriesByType: () => [{ name: loaded, type: "navigate" }], now: () => ++clock });
 });
 afterEach(() => vi.unstubAllGlobals());
 

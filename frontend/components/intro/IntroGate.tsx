@@ -8,6 +8,7 @@ import { makeHref } from "@/components/shell/nav";
 import { canKeepIntro, introSeen, keepIntroSeen, playsFor, playsHere } from "@/lib/intro";
 import { useMe } from "@/lib/me";
 import { INTRO } from "@/lib/words";
+import { holdPresses } from "./holdPresses";
 import { LIMIT_MS, loadIntro, type Intro } from "./introFile";
 import styles from "./cover.module.css";
 
@@ -88,6 +89,8 @@ export function IntroGate() {
   useLayoutEffect(() => {
     if (!cover) return;
     up.current = true;
+    // a press that begins on the cover is for nobody, also when the film or the feed stands there by the time the finger leaves
+    const hold = holdPresses({ after: 0 });
     let timer = 0;
     // A tab that nobody has looked at yet waits, and its time begins when somebody does. From then on it runs, also when they look away again: a film that is
     // here by then waits in its first scene (useFilmClock).
@@ -102,6 +105,7 @@ export function IntroGate() {
     look();
     return () => {
       up.current = false;
+      hold.changed();
       document.removeEventListener("visibilitychange", look);
       window.clearTimeout(timer);
     };
@@ -123,36 +127,20 @@ export function IntroGate() {
     );
   }, [wanted]);
 
-  // A press or a key that begins on the cover is for nobody, also when the film or the feed stands there by the time it ends: on a touch screen the click goes to
-  // what is under the finger when it leaves, and a key that is held goes on.
+  // Nor is a key for anybody that is pressed on the cover: one that is held goes on when the film or the feed stands there.
   useLayoutEffect(() => {
-    let pressed = false;
     let held: string | null = null;
-    const take = (e: Event) => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    const onDown = () => void (pressed = up.current);
-    const onClick = (e: MouseEvent) => {
-      if (pressed && e.detail > 0) take(e); // (0: made by a key or a screen reader)
-      pressed = false;
-    };
     const onKey = (e: KeyboardEvent) => {
       if (up.current) held = e.code;
       else if (!e.repeat) held = null;
       if (held !== e.code) return;
       if (e.key !== "Escape") return e.stopImmediatePropagation(); // the browser may have it: a reload, the way to its own bar
-      take(e);
+      e.preventDefault();
+      e.stopImmediatePropagation();
       end("feed");
     };
-    window.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("click", onClick, true);
     window.addEventListener("keydown", onKey, true);
-    return () => {
-      window.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("click", onClick, true);
-      window.removeEventListener("keydown", onKey, true);
-    };
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   if (now === "feed") return null;

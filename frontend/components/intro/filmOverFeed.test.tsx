@@ -48,7 +48,10 @@ beforeEach(() => {
   vi.stubGlobal("HTMLElement", El);
   for (const name of ["IntersectionObserver", "ResizeObserver"]) vi.stubGlobal(name, class { observe() {} disconnect() {} });
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 /** An event on its way through the page, in the order of a browser: down through the window and the document, and up again. True when it came to its end. */
 function happens(type: string, over: object): boolean {
@@ -74,6 +77,8 @@ async function lastScene() {
   }
   expect((film.tree() as ReactElement<Record<string, unknown>>).props["data-scene"]).toBe(5);
   return {
+    /** What stands here has been there for a while. */
+    rests: () => vi.spyOn(performance, "now").mockReturnValue(performance.now() + 401),
     /** The person comes to this page of the manga, and the feed has its time to write that into the address. */
     turnTo(page: number) {
       (feed.all(FeedCard)[0].props as { onPage: (page: number) => void }).onPage(page);
@@ -96,7 +101,8 @@ describe("a press in the film, and the feed behind it", () => {
   it("one that opens the page does: the feed writes no address any more while the new page is on its way", async () => {
     const page = await lastScene();
     page.turnTo(2);
-    expect(happens("click", { target: ADD, timeStamp: performance.now() + 400 })).toBe(true);
+    page.rests();
+    expect(happens("click", { target: ADD })).toBe(true);
     expect(page.turnTo(3)).toContain("page=2");
   });
 

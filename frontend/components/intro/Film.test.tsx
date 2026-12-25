@@ -38,7 +38,18 @@ class El {
 let page: { activeElement: unknown; visibilityState: string; body: { children: El[] }; documentElement: { style: Record<string, string> } };
 let keys: Set<(e: object) => void>;
 /** Who hears a press on the window, before everybody else. */
-let first: Set<(e: object) => void>;
+let first: { type: string; run: (e: object) => void }[];
+/** A press of a finger or a mouse, as far as the window lets it through. */
+const pressOn = (target: El, over: object = {}): boolean => {
+  let held = false;
+  for (const type of ["pointerdown", "mousedown", "click"]) {
+    let stopped = false;
+    const e = { type, target, detail: type === "pointerdown" ? 0 : 1, timeStamp: performance.now(), preventDefault: () => undefined, stopImmediatePropagation: () => void (stopped = true), ...over };
+    for (const h of [...first]) if (h.type === type && !stopped) h.run(e);
+    held = stopped;
+  }
+  return !held;
+};
 let reduced: boolean;
 let feed: El;
 let main: El;
@@ -46,15 +57,15 @@ let main: El;
 beforeEach(() => {
   vi.useFakeTimers();
   keys = new Set();
-  first = new Set();
+  first = [];
   reduced = false;
   feed = new El("DIV");
   main = new El("MAIN");
   const heard = (type: string, run: (e: object) => void, on: boolean) => void (type === "keydown" && (on ? keys.add(run) : keys.delete(run)));
   const { window, document } = emptyPage({
     window: {
-      addEventListener: (type: string, run: (e: object) => void, capture?: boolean) => void (type === "click" && capture && first.add(run)),
-      removeEventListener: (_: string, run: (e: object) => void) => void first.delete(run),
+      addEventListener: (type: string, run: (e: object) => void, capture?: boolean) => void (capture && first.push({ type, run })),
+      removeEventListener: (type: string, run: (e: object) => void) => void (first = first.filter((h) => h.type !== type || h.run !== run)),
       innerWidth: 1455,
       setTimeout: globalThis.setTimeout,
       clearTimeout: globalThis.clearTimeout,
@@ -112,14 +123,13 @@ function play(over: Partial<FilmProps> = {}) {
     /** What the browser does with a press: the window hears it first, and the film when nobody has stopped it. True: the control was pressed. */
     click(target: El = layer): boolean {
       const e = event({ target });
-      first.forEach((run) => run(e));
-      const stopped = e.stopImmediatePropagation.mock.calls.length > 0;
-      if (!stopped) {
+      const through = pressOn(target);
+      if (through) {
         if (target === controls[0]) (s.all(Button)[0].props.onClick as (e: object) => void)(e); // the first one is Skip
         root().props.onClick(e);
       }
       s.draw();
-      return !stopped && e.preventDefault.mock.calls.length === 0;
+      return through && e.preventDefault.mock.calls.length === 0;
     },
     key(key: string, over: object = {}) {
       const e = event({ key, ...over });
@@ -308,11 +318,26 @@ describe("a press", () => {
     f.key("Escape");
     f.click(f.controls[0]);
     expect(f.onClose).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(401);
     const g = play();
     g.click(g.controls[0]);
     g.click(g.controls[0]);
     expect(g.onClose).toHaveBeenCalledTimes(1);
     expect(g.scene()).toBe(1);
+  });
+
+  it("after the end of the film a press reaches nothing on the page for 400 ms: the second of two quick taps on Skip is not for what stands there. A key is", () => {
+    for (const ends of [(f: ReturnType<typeof play>) => f.click(f.controls[0]), (f: ReturnType<typeof play>) => f.key("Escape")]) {
+      const f = play();
+      ends(f);
+      f.leave();
+      vi.advanceTimersByTime(250);
+      expect(pressOn(feed)).toBe(false);
+      expect(pressOn(feed, { detail: 0 })).toBe(true);
+      vi.advanceTimersByTime(401);
+      expect(pressOn(feed)).toBe(true);
+      expect(first).toEqual([]);
+    }
   });
 
   it("Space on Skip is a press of Skip: the film does not go on, and the browser presses the button", () => {
@@ -369,7 +394,7 @@ describe("the buttons of the last scene", () => {
     expect(f.scene()).toBe(5);
     vi.advanceTimersByTime(399);
     expect(f.click(f.controls[1])).toBe(false);
-    vi.advanceTimersByTime(400);
+    vi.advanceTimersByTime(401);
     expect(f.click(f.controls[1])).toBe(true);
     expect(f.onClose).not.toHaveBeenCalled(); // the page changes, and the film goes with it
   });
@@ -385,8 +410,14 @@ describe("the buttons of the last scene", () => {
     }
     expect(f.scene()).toBe(5);
     expect(pressed).toEqual([false, false, false, false, false, false]);
-    vi.advanceTimersByTime(400);
+    vi.advanceTimersByTime(401);
     expect(f.click(f.controls[1])).toBe(true);
+  });
+
+  it("nor does the finger that lay on the scene before, whatever clock the browser stamps on its press", () => {
+    const f = play();
+    for (let i = 0; i < 4; i++) f.click();
+    for (const timeStamp of [0, 1.7e12]) expect(pressOn(f.controls[1], { timeStamp }), String(timeStamp)).toBe(false);
   });
 });
 

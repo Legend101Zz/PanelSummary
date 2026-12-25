@@ -6,6 +6,7 @@ import { inertTheRest, keepTabInside, lockScroll } from "@/components/account/mo
 import { Button } from "@/components/ui";
 import { useReducedMotion } from "@/lib/hooks";
 import { INTRO } from "@/lib/words";
+import { holdPresses } from "./holdPresses";
 import { PICTURES, SCENES, Scene, type Play } from "./scenes";
 import { useFilmClock } from "./useFilmClock";
 import styles, { FILM_STYLE } from "./filmStyle";
@@ -14,8 +15,6 @@ import styles, { FILM_STYLE } from "./filmStyle";
 const DURATIONS = [3000, 4000, 6000, 4000];
 /** What moves in the last scene has come to rest by then. */
 const LAST_MS = 1200;
-/** So long after the last scene came its buttons take no press: it was meant for the scene before. */
-const NOT_YET_MS = 400;
 /** The faces of the film's words; the first one is on no other part of the feed. */
 const LETTERING = ['900 1em "Zen Kaku Gothic New"', '700 1em "Zen Kaku Gothic New"', '400 1em "Dela Gothic One"'];
 /** So long the film waits for them. (Safari's engine now and then says nothing at all when a face is lost.) */
@@ -65,6 +64,7 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
   const end = () => {
     if (over.current) return;
     over.current = true;
+    holdPresses().changed(); // a second quick tap on Skip is not for what stands under it on the page
     onClose();
   };
 
@@ -102,21 +102,12 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  // Heard on the window, so that a press that is too early ends before the page behind hears it: the feed listens on the document, takes a press on a link for
-  // leaving, and then writes its address no more.
+  // the buttons of the last scene come under a finger that was pressing for the scene before
   useLayoutEffect(() => {
     if (!last) return;
-    /** Since when the finger has been quiet on this scene: since it came, or since a press that was too early. */
-    let quiet = performance.now();
-    const tooEarly = (e: MouseEvent) => {
-      const at = e.target as Element;
-      if (!root.current!.contains(at) || !at.closest("a") || e.timeStamp - quiet >= NOT_YET_MS) return;
-      quiet = e.timeStamp;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    window.addEventListener("click", tooEarly, true);
-    return () => window.removeEventListener("click", tooEarly, true);
+    const hold = holdPresses({ on: (at) => root.current!.contains(at) && !!at.closest("a") });
+    hold.changed();
+    return hold.stop;
   }, [last]);
 
   const playOf = (i: number): Play => (i < scene ? "done" : i === scene ? "now" : "none");
