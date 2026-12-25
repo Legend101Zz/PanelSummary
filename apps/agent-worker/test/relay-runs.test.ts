@@ -250,7 +250,7 @@ describe("the process of an own-key run", { timeout: 60_000 }, () => {
   });
 
   it("says every 5 s that it is alive", async () => {
-    const real = fork(path.resolve(import.meta.dirname, "../src/relay-child.mjs"), [], { env: {}, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    const real = fork(path.resolve(import.meta.dirname, "../src/relay-child.mjs"), [], { env: { WORKER_PID: String(process.pid) }, execArgv: [], stdio: ["ignore", "ignore", "ignore", "ipc"] });
     try {
       const [first] = await once(real, "message", { signal: AbortSignal.timeout(50_000) }); // as a rule after 6 s; after 60 s it would be ended
       expect(first).toEqual({ alive: true });
