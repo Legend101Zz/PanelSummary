@@ -111,6 +111,8 @@ function play(over: Partial<FilmProps> = {}) {
     whole,
     html,
     leave: s.leave,
+    /** The words of its buttons in every draw, one after another. */
+    everyButton: () => s.history(Button).map((b) => b.children),
     /** The page around it gives it other props. */
     again: (other: Partial<FilmProps>) => s.again({ onClose, add: "/upload", example: "/books/b1/read", ...over, ...other }),
     /** From 1, as the design counts them. */
@@ -298,6 +300,10 @@ describe("without motion", () => {
     expect(f.onClose).not.toHaveBeenCalled();
     reduced = false;
     expect(buttons(play())).toEqual([INTRO.skip]);
+  });
+
+  it("and from the first draw on: a quick Tab would come to Skip, and Enter would end the film", () => {
+    expect(play().everyButton()[0]).toBe(INTRO.next);
   });
 
   it("a screen reader hears each new scene, once and politely", () => {

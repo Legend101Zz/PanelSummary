@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties } from "r
 import { focusThePage } from "@/components/account/Modal";
 import { inertTheRest, keepTabInside, lockScroll } from "@/components/account/modalBehind";
 import { Button } from "@/components/ui";
-import { useReducedMotion } from "@/lib/hooks";
+import { useMedia } from "@/lib/hooks";
 import { INTRO } from "@/lib/words";
 import { holdPresses } from "./holdPresses";
 import { PICTURES, SCENES, Scene, type Play } from "./scenes";
@@ -32,6 +32,8 @@ export async function ready(): Promise<void> {
   await lettering;
 }
 
+const STILL = "(prefers-reduced-motion: reduce)";
+
 export interface FilmProps {
   /** Skip, Close or Escape. Called once. */
   onClose: () => void;
@@ -51,7 +53,8 @@ export interface FilmProps {
 export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps) {
   const root = useRef<HTMLDivElement>(null);
   const spoken = useId();
-  const reduced = useReducedMotion();
+  // known in the first draw, which the server never makes: "Next" is there before anybody presses Tab
+  const reduced = useMedia(STILL, window.matchMedia(STILL).matches);
   const { scene, next, paused } = useFilmClock({ durations: DURATIONS, moving: !reduced });
   const last = scene === DURATIONS.length;
 
