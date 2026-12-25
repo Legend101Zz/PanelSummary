@@ -60,10 +60,10 @@ export function IntroGate() {
   const [inView, setInView] = useState(false);
   const [example, setExample] = useState<string | null>(null);
 
-  // Not for this person, or somebody turns out to be signed in while the film plays: a sign-in in another tab. In this same draw it is gone, before the site's
-  // own dialog for them (HandleDialog) comes and makes everything else on the page inert.
+  // The paper goes when the film is not for this person, or the server does not answer. The film itself goes only when somebody turns out to be signed in while it
+  // plays: a sign-in in another tab. In this same draw it is gone, before the site's own dialog for them (HandleDialog) comes and makes everything else inert.
   const theirs = playsFor(me);
-  if (theirs === false && now !== "feed") setNow("feed");
+  if (now !== "feed" && (now === "cover" ? theirs === false : me.user)) setNow("feed");
 
   // Before the browser paints, and with the address of the first draw: soon after, the feed writes the manga on the screen into it.
   useLayoutEffect(() => {

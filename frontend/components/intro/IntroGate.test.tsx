@@ -413,6 +413,17 @@ describe("the film over the feed", () => {
     expect(early.nothing()).toBe(true);
   });
 
+  it("once it plays, only a person who is signed in ends it: not a server that is asked again and does not answer", async () => {
+    const g = (await pageLoad())(GUEST);
+    await g.come();
+    for (const me of [{ ...GUEST, status: "offline" } as MeState, ASKING, GUEST]) {
+      g.answer(me);
+      expect(g.film(), me.status).toBeTruthy();
+    }
+    g.answer(MEMBER);
+    expect(g.nothing()).toBe(true);
+  });
+
   it("its two ways on: Add a PDF where a guest could make one after signing in, the example when the server has named it", async () => {
     const g = (await pageLoad())(GUEST);
     await g.come("/books/s1/read?edition=e1&page=1");
