@@ -8,7 +8,7 @@ import { useReducedMotion } from "@/lib/hooks";
 import { INTRO } from "@/lib/words";
 import { PICTURES, SCENES, Scene, type Play } from "./scenes";
 import { useFilmClock } from "./useFilmClock";
-import styles from "./film.module.css";
+import styles, { FILM_STYLE } from "./filmStyle";
 
 /** How long each scene is on. The last one stays. */
 const DURATIONS = [3000, 4000, 6000, 4000];
@@ -136,6 +136,8 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
       onClick={(e) => !(e.target as Element).closest("a, button") && next()}
       onKeyDown={keepTabInside}
     >
+      {/* The style comes with the film, in the same draw, and goes with it. The site's policy lets it: 'unsafe-inline' in style-src (lib/csp.ts). A stricter one would leave the film bare. */}
+      <style>{FILM_STYLE}</style>
       <ul id={spoken} className="sr-only">
         {[...INTRO.lines, ...INTRO.steps].map((text) => (
           <li key={text}>{text}</li>

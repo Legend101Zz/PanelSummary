@@ -19,8 +19,8 @@ export interface Intro {
 }
 
 /**
- * The film and its pictures are files of their own, so that a page that can show it is hardly larger. Asked for only for somebody who gets the film: with it
- * goes one question to the server, for the example. It fails when the film cannot begin in time; the next call tries again.
+ * The film, with its style in it, and its pictures are files of their own, so that a page that can show it is hardly larger. Asked for only for somebody who
+ * gets the film: with it goes one question to the server, for the example. It fails when the film cannot begin in time; the next call tries again.
  */
 export async function loadIntro(): Promise<Intro> {
   const example = inTime(import("./example").then((file) => file.exampleHref())).catch(() => null);

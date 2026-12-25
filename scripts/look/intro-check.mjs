@@ -117,8 +117,8 @@ function answer(path, server) {
 // ---------------------------------------------------------------------------- in the page, before any script of the site
 /**
  * What the page looks like to a person, frame by frame, in `window.__log`: a new line whenever one of its words changes. `see` is the scene that is on, "paper"
- * (the cover) or "page" (the feed, or any other page of the site); `half`: what a film lacks, its style (of which the touch-action is a part, that no other
- * file has), its lettering or a picture.
+ * (the cover) or "page" (the feed, or any other page of the site); `half`: what a film lacks, its style (of which the touch-action is a part, that nothing
+ * else on the site gives it), its lettering or a picture. `__bare` is true when a film came into the page without its style: that is asked before any frame.
  * A tab of a browser that is steered can't be put in the background, so a tab that nobody looks at is played: `__look(false)`.
  * And whoever steers a browser counts as somebody who has pressed something, each time the page is asked something. `honest`: leave the browser's own word.
  */
@@ -159,8 +159,12 @@ function watch({ honest, unseen, key }) {
   } catch {}
   // each scene as it comes, also one that is gone again before the next frame
   window.__scenes = [];
+  window.__bare = null;
+  const bare = (film) => getComputedStyle(film).touchAction !== "manipulation";
   new MutationObserver(() => {
-    const scene = Number(document.querySelector("[role=dialog][data-scene]")?.dataset.scene);
+    const film = document.querySelector("[role=dialog][data-scene]");
+    if (film) window.__bare ||= bare(film);
+    const scene = Number(film?.dataset.scene);
     if (scene && scene !== window.__scenes.at(-1)) window.__scenes.push(scene);
   }).observe(document, { subtree: true, childList: true, attributeFilter: ["data-scene"] });
   const note = () => {
@@ -179,7 +183,7 @@ function watch({ honest, unseen, key }) {
       see: film ? Number(film.dataset.scene) : paper ? "paper" : "page",
       half: film
         ? [
-            getComputedStyle(film).touchAction !== "manipulation" && "style",
+            bare(film) && "style",
             !document.fonts.check('900 1em "Zen Kaku Gothic New"') && "lettering",
             ![...film.querySelectorAll("img")].every((i) => i.complete && i.naturalWidth > 0) && "a picture",
           ]
@@ -214,11 +218,12 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
   const touch = size[0] <= 820 || size[1] < 480;
   const ctx = await browser.newContext({ viewport: { width: size[0], height: size[1] }, hasTouch: touch, isMobile: touch, colorScheme: theme, reducedMotion: reduced ? "reduce" : "no-preference", serviceWorkers: "block" });
   if (as) await signInAs(ctx, as);
-  const seenHere = { requests: [], strangers: [], carried: [], writes: [], errors: [], asked: [] };
+  const seenHere = { requests: [], strangers: [], carried: [], writes: [], errors: [], asked: [], sheets: [] };
   ctx.on("request", (req) => {
     const url = req.url();
     if (!/^https?:/.test(url)) return;
     seenHere.requests.push(url);
+    if (/\.css$/.test(new URL(url).pathname)) seenHere.sheets.push({ url, at: Date.now() });
     if (![WEB, new URL(API).origin].includes(new URL(url).origin)) seenHere.strangers.push(url);
     if (`${url} ${JSON.stringify(req.headers())} ${req.postData() ?? ""}`.includes(INTRO_NOTE[0])) seenHere.carried.push(url);
     if (writes(req) && !url.includes("/__nextjs_")) seenHere.writes.push(`${req.method()} ${url}`);
@@ -283,6 +288,12 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
     phases: async () => (await tab.log()).map((l) => l.see).filter((see, i, all) => see !== all[i - 1]),
     /** The scenes that came, one after another. */
     scenes: () => page.evaluate(() => window.__scenes),
+    /** What is wrong with the film's style so far: a CSS file that was asked for after `from` (ms, by the page's clock), or a film that was there without it. */
+    styleTrouble: async (from) => {
+      const { origin, bare } = await page.evaluate(() => ({ origin: performance.timeOrigin, bare: window.__bare }));
+      const sheets = seenHere.sheets.filter((s) => s.at > origin + from).map((s) => s.url.split("/").pop());
+      return [sheets.length && `asked for ${sheets.join(", ")}`, bare && "a film came into the page without its style"].filter(Boolean).join("; ");
+    },
     note: () => page.evaluate((key) => localStorage.getItem(key), INTRO_NOTE[0]),
     now: () => page.evaluate(() => window.__log.at(-1).see),
     sees: (what, timeout = 30_000) => page.waitForFunction((what) => window.__log.some((l) => l.see === what), what, { timeout, polling: 30 }).then(() => true, () => false),
@@ -302,13 +313,13 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
     },
     go: (path, options) => page.goto(WEB + path, options),
     another: async () => listen(await ctx.newPage()),
-    /** Ends the visit, with what holds for every one of them. Only what is wrong is said, for there are many visits. `but`: an error that belongs to the case. */
-    end: async (tag, but = null) => {
+    /** Ends the visit, with what holds for every one of them. Only what is wrong is said, for there are many visits. */
+    end: async (tag) => {
       const wrong = [
         ...seenHere.strangers.map((u) => `asked a stranger: ${u}`),
         ...seenHere.carried.map((u) => `the note went out: ${u}`),
         ...seenHere.writes.map((w) => `wrote: ${w}`),
-        ...seenHere.errors.filter((e) => !but?.test(e)).map((e) => `error: ${e}`),
+        ...seenHere.errors.map((e) => `error: ${e}`),
       ];
       clean.push(...wrong.map((w) => `${tag}: ${w}`));
       visits++;
@@ -368,13 +379,15 @@ if (BUILT && /'unsafe-eval'/.test(served.headers.get("content-security-policy") 
   info(`the film's own files: ${film.pictures.length} pictures, ${film.scripts.length} scripts, ${film.styles.length} styles, ${film.fonts.length} fonts`);
   await first.end("the first look");
   await seen.end("a look with the note");
-  check(film.pictures.length === 4 && film.scripts.length > 0 && film.styles.length > 0 && film.fonts.length === 1, "the film is made of files of its own: four pictures, its script, its style and one face of its lettering");
+  check(film.pictures.length === 4 && film.scripts.length > 0 && film.fonts.length === 1, "the film is made of files of its own: four pictures, its script and one face of its lettering");
+  // One that comes by itself can be late or lost by itself: Next does not wait for it, and React holds the whole page back until it is here (`late`).
+  check(!film.styles.length, `and its style is in its script, no file of its own${film.styles.length ? ` (${film.styles.join(", ")})` : ""}`);
 }
 
 /** After the film: no dialog, the page scrolls, and nothing of it is out of reach, but for the manga of the feed that are not on the screen (FeedCard). */
 async function liveChecks(page, tag) {
-  const s = await page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog], [data-account-modal]").length, inert: document.querySelectorAll("[inert]:not([data-slot] *)").length, lock: document.documentElement.style.overflow }));
-  return [[s.dialogs === 0 && s.inert === 0 && s.lock === "", `${tag}: the film is gone, the page can be reached and scrolls (dialogs ${s.dialogs}, inert ${s.inert}, overflow "${s.lock}")`]];
+  const s = await page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog], [data-account-modal]").length, inert: document.querySelectorAll("[inert]:not([data-slot] *)").length, lock: document.documentElement.style.overflow, styles: [...document.querySelectorAll("style")].filter((el) => el.textContent.includes("introfilm-")).length }));
+  return [[s.dialogs === 0 && s.inert === 0 && s.lock === "" && s.styles === 0, `${tag}: the film is gone with its style, the page can be reached and scrolls (dialogs ${s.dialogs}, styles ${s.styles}, inert ${s.inert}, overflow "${s.lock}")`]];
 }
 
 const part = async (name, run) => {
@@ -406,14 +419,14 @@ await part("play", async () => {
         check((await page.locator("[role=dialog]").getAttribute("aria-label")) === "How PanelSummary works", `${at}: it is a dialog with its name`);
       }
       const words = await page.evaluate(() => {
-        const scene = document.querySelector('[data-play="now"][class*="film_scene"]');
-        const line = scene.querySelector('[class*="film_line"]');
+        const scene = document.querySelector('[data-play="now"].introfilm-scene');
+        const line = scene.querySelector('.introfilm-line');
         return {
           line: line?.textContent ?? null,
-          title: scene.querySelector('[class*="film_title"]')?.textContent ?? null,
+          title: scene.querySelector('.introfilm-title')?.textContent ?? null,
           steps: [...scene.querySelectorAll("ol li")].map((li) => li.textContent),
           ways: [...scene.querySelectorAll("a, button")].map((a) => a.textContent),
-          out: document.querySelector('[class*="film_skip"]').textContent,
+          out: document.querySelector('.introfilm-skip').textContent,
           said: document.querySelector("[data-scene] > [role=status]").textContent,
         };
       });
@@ -438,6 +451,8 @@ await part("play", async () => {
     const lacks = gaps.filter((g) => g.what !== "a picture" || g.ms > 100);
     if (gaps.length > lacks.length) info(`${at}: for a moment without ${told(gaps.filter((g) => !lacks.includes(g)))}`);
     check(!lacks.length, `${at}: the film is whole from its first moment: style, lettering and pictures${lacks.length ? ` (it lacks ${told(lacks)})` : ""}`);
+    const trouble = await tab.styleTrouble(cameAt(firstLog, "paper"));
+    check(!trouble, `${at}: once the paper is up no CSS file is asked for, and the film has its style from its first draw${trouble ? ` (${trouble})` : ""}`);
     // it is written just before the film is drawn: the paper of that very moment may have it already (that no film means no note is asked in `late`)
     const noted = firstLog.find((l) => l.note !== null);
     check(noted?.note === INTRO_NOTE[1] && noted.t <= came[0] && came[0] - noted.t < 1000, `${at}: the note is there with the first scene, and not before (${Math.round(came[0] - noted?.t)} ms)`);
@@ -786,8 +801,8 @@ await part("late", async () => {
   const none = async (tag, server, [low, high]) => {
     const tab = await visit({ server });
     await tab.sees("paper");
-    await tab.comesTo("page", 9000);
-    await sleep(tag.includes("late") ? 5000 : 1500);
+    await tab.comesTo("page", HELD + 2000);
+    await sleep(tag.includes("late") ? HELD - LIMIT + 1500 : 1500);
     const [log, phases] = [await tab.log(), await tab.phases()];
     const stood = log.find((l) => l.see === "page" && l.t > cameAt(log, "paper"))?.t - cameAt(log, "paper");
     const film1 = cameAt(log, 1);
@@ -798,19 +813,33 @@ await part("late", async () => {
     return tab;
   };
   const at = (files, how) => ({ file: (url) => (isOneOf(files)(url) ? how : 0) });
+  /** So long comes what is late: well after the film has been given up, and the visit goes on until it is here. */
+  const HELD = 12_000;
   const AFTER = [LIMIT - 60, LIMIT + 700];
   const SOON = [0, LIMIT - 500];
   for (const [tag, server, when] of [
-    ["one picture is late", at(film.pictures.slice(2, 3), 7000), AFTER],
+    ["one picture is late", at(film.pictures.slice(2, 3), HELD), AFTER],
     ["one picture is lost", at(film.pictures.slice(0, 1), "lost"), SOON],
-    ["its script is late", at(film.scripts, 7000), AFTER],
-    ["its style is late", at(film.styles, 7000), AFTER],
-    ["its style is lost", at(film.styles, "lost"), SOON],
-    ["our server is late to say who this is", { wait: { "/auth/me": 7000 } }, AFTER],
+    ["its script is late", at(film.scripts, HELD), AFTER],
+    // only when it has a file of its own again: then the 4 s do not hold, and a film can come without it
+    ...(film.styles.length ? [["its style is late", at(film.styles, HELD), AFTER], ["its style is lost", at(film.styles, "lost"), SOON]] : []),
+    ["our server is late to say who this is", { wait: { "/auth/me": HELD } }, AFTER],
   ]) {
     const tab = await none(tag, server, when);
-    // Next puts the style of a later file into the page itself, and says nothing but "Event" when it is lost
-    await tab.end(`late: ${tag}`, tag === "its style is lost" ? /\bEvent\b/ : null);
+    await tab.end(`late: ${tag}`);
+  }
+  {
+    // a style that is no file can be neither: the film has all of it, in its first draw, though every CSS file that is asked for after the page's own is lost
+    let own = true;
+    const tab = await visit({ server: { file: (url) => (/\.css$/.test(new URL(url).pathname) && !own ? "lost" : 0) }, go: false });
+    await tab.go("/feed", { waitUntil: "load" });
+    own = false;
+    const comes = await tab.sees(1, 9000);
+    await tab.jump(5);
+    const [log, trouble] = [await tab.log(), await tab.styleTrouble(cameAt(await tab.log(), "paper"))];
+    const bare = log.some((l) => /style/.test(l.half));
+    check(comes && !trouble && !bare, `late: its style is late or lost: it can't be, for no CSS file is asked for once the paper is up, and the film has it from its first draw to its last scene${trouble || bare || !comes ? ` (${trouble || (comes ? "a scene without it" : "no film")})` : ""}`);
+    await tab.end("late: its style");
   }
   {
     const tab = await none("its script is lost", at(film.scripts, "lost"), SOON);
@@ -966,7 +995,7 @@ await part("still", async () => {
 const textsNow = (page) =>
   page.evaluate(() => {
     const film = document.querySelector("[data-scene]");
-    const part = (name) => `[class*="film_${name}__"]`;
+    const part = (name) => `.introfilm-${name}`;
     const of = (root, name) => [...root.querySelectorAll(part(name))];
     const shown = (el) => el.getClientRects().length > 0;
     const turn = (el) => {
@@ -1180,7 +1209,7 @@ await part("fit", async () => {
           });
         }
         if (n === 5) {
-          const scrolls = await page.locator('[data-scene] [data-play="now"] [class*="film_view"]').evaluate((el) => el.scrollHeight - el.clientHeight);
+          const scrolls = await page.locator('[data-scene] [data-play="now"] .introfilm-view').evaluate((el) => el.scrollHeight - el.clientHeight);
           if (scrolls > 1) wrong.scrolls.push(`${scrolls} px`);
         }
       }
@@ -1204,7 +1233,7 @@ await part("fit", async () => {
     const tab = await visit({ size, reduced: true });
     const { page } = tab;
     await tab.sees(1);
-    const heightOf = () => page.locator('[data-play="now"] [class*="film_line"]').evaluate((el) => el.getBoundingClientRect().height);
+    const heightOf = () => page.locator('[data-play="now"] .introfilm-line').evaluate((el) => el.getBoundingClientRect().height);
     const was = await heightOf();
     await page.addStyleTag({ content: "html{-webkit-text-size-adjust:200%;text-size-adjust:200%}" });
     await sleep(300);
@@ -1229,7 +1258,7 @@ await part("fit", async () => {
         continue;
       }
       // the last scene may scroll: each of its words and buttons can be brought to where it is whole
-      const parts = page.locator('[data-play="now"] :is([class*="film_title"], ol li, [class*="film_action__"])');
+      const parts = page.locator('[data-play="now"] :is(.introfilm-title, ol li, .introfilm-action)');
       for (let i = 0; i < (await parts.count()); i++) {
         const what = await parts.nth(i).evaluate((el) => (el.scrollIntoView({ block: "center" }), el.textContent));
         const { texts } = await textsNow(page);
@@ -1251,6 +1280,7 @@ await part("settings", async () => {
     const { page } = tab;
     const button = page.getByRole("button", { name: "Watch the intro" });
     await button.waitFor();
+    const pressed = await page.evaluate(() => performance.now());
     for (const time of ["", " and a second time"]) {
       await button.click();
       check(await tab.comesTo(1, 9000), `settings: "Watch the intro" shows it to ${who}${time}`);
@@ -1260,6 +1290,8 @@ await part("settings", async () => {
       await sleep(200);
       check((await focusNow(page)).text === "Watch the intro", `settings: afterwards the focus is on the button again`);
     }
+    const trouble = await tab.styleTrouble(pressed);
+    check(!trouble, `settings: for that no CSS file is asked for, and the film has its style from its first draw${trouble ? ` (${trouble})` : ""}`);
     check((await tab.note()) === INTRO_NOTE[1], "settings: the note is there: it does not come over the feed as well");
     checkAll(await liveChecks(page, `settings, ${who}`));
     await tab.go("/feed");
@@ -1364,7 +1396,7 @@ await part("wire", async () => {
   const kinds = {};
   for (const [url, n] of more) kinds[kindOf(url)] = (kinds[kindOf(url)] ?? 0) + n;
   const sum = more.reduce((all, [, n]) => all + n, 0);
-  check(kinds.pictures > 0 && kinds.script > 0 && kinds.style > 0, "wire: the pictures, the script and the style of the film were weighed");
+  check(kinds.pictures > 0 && kinds.script > 0 && !kinds.style, `wire: the pictures and the script of the film were weighed, and no style came for it${kinds.style ? ` (${kinds.style} bytes)` : ""}`);
   check(sum <= WIRE, `wire: a first visitor loads ${(sum / 1000).toFixed(1)} kB for the film, at most ${WIRE / 1000} (${Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${kind} ${(n / 1000).toFixed(1)}`).join(", ")})`);
   const others = [...seen.keys()].filter((url) => film.files.has(bare(url)));
   check(!others.length, `wire: whoever has the note loads nothing of it${others.length ? ` (${others.join(", ")})` : ""}`);

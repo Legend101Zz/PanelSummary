@@ -7,6 +7,7 @@ import { Button } from "@/components/ui";
 import { emptyPage, stage } from "@/lib/testing/stage";
 import { INTRO } from "@/lib/words";
 import { Film, ready, type FilmProps } from "./Film";
+import styles, { FILM_STYLE } from "./filmStyle";
 
 vi.mock("react", async (original) => (await import("@/lib/testing/stage")).staged(await original()));
 // Next gives a picture as an object with its address
@@ -87,13 +88,16 @@ function play(over: Partial<FilmProps> = {}) {
   page.body.children = [feed, layer, new El("SCRIPT")];
   const s = stage(Film, { onClose, add: "/upload", example: "/books/b1/read", ...over }, [], () => layer);
   const root = () => s.tree() as unknown as Root;
-  const html = () => renderToStaticMarkup(s.tree());
+  const whole = () => renderToStaticMarkup(s.tree());
+  /** What it shows: without its style, which it brings along. */
+  const html = () => whole().replace(/<style>[\s\S]*?<\/style>/, "");
   const event = (over: object = {}) => ({ timeStamp: performance.now(), defaultPrevented: false, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), target: layer, ...over });
   return {
     onClose,
     layer,
     controls,
     root,
+    whole,
     html,
     leave: s.leave,
     /** The page around it gives it other props. */
@@ -453,6 +457,19 @@ describe("ready", () => {
 });
 
 describe("the files of the film", () => {
+  it("shows its own style, from its first draw and inside itself: no film without it, and nothing of it is left when the film is gone", () => {
+    const f = play();
+    expect(f.whole()).toMatch(/^<div [^>]*role="dialog"[^>]*><style>/);
+    for (const n of [1, 2, 3, 4, 5]) {
+      expect(f.whole().split("<style")).toHaveLength(2);
+      expect(f.whole()).toContain(`<style>${FILM_STYLE}</style>`);
+      expect(f.scene()).toBe(n);
+      const known = new Set(Object.values<string>(styles));
+      for (const name of f.html().match(/introfilm-[\w-]+/g)!) expect(known, name).toContain(name);
+      f.key("ArrowRight");
+    }
+  });
+
   const read = (path: string) => readFileSync(resolve(__dirname, path), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   /** The colours a rule sets: name and value. */
   const colours = (rule: string) => new Map([...rule.matchAll(/(--app-[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value]));

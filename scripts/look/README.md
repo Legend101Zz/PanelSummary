@@ -381,7 +381,7 @@ every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` an
 
 Opens the feed in browsers that have never been here, and watches frame by frame what is to be seen: the feed, the paper over it, or one of the five scenes. It
 answers for the API itself, with the page art of `backend/samples`, so any web server of this worktree will do. Only the part `stack` asks the server. It
-measures time, so it runs alone; the whole of it takes about eight minutes.
+measures time, so it runs alone; the whole of it takes about nine minutes.
 
 ```zsh
 node scripts/look/intro-check.mjs                                      # against the fixture stack, seeded with `done`
@@ -399,8 +399,12 @@ node scripts/look/intro-check.mjs --built                              # the sam
 - **A tab of a steered browser can't be put in the background**: neither another tab nor a small window makes it `hidden`. The check plays that too. A real one,
   on a phone, is for a person to try.
 
-Run it after every change to the film, the feed's page, the dialogs or `lib/me.tsx`, and after every update of Next: how the style of a file that is loaded
-later comes in is Next's, and the film must not begin without it.
+- **The film's style is no file.** It is written in `frontend/components/intro/film.module.css`, and `node scripts/intro/make-style.mjs` makes text of it, which
+  is in the film's script (`filmStyle.ts`): run that after every change of the CSS (a unit test says so). A CSS file that comes later can be late or lost alone:
+  Next does not wait for it, and React holds the whole page until it is there, longer than the 4 s after which the film is given up. Should the film ever have
+  one again (an `import` of a `.module.css` that the page under it does not have), the rows about its style in `play`, `late`, `settings` and `wire` go red.
+
+Run it after every change to the film, the feed's page, the dialogs or `lib/me.tsx`, and after every update of Next.
 
 ## The policy check: `csp-check.mjs`
 

@@ -1,4 +1,6 @@
-/* The first-visit film (docs/superpowers/specs/2026-12-25-v04-intro-film-design.md). Here is how every scene looks when it is finished, in three layouts:
+/* No page loads this file. The film carries it as text (filmStyle.ts), so after a change here run: node scripts/intro/make-style.mjs
+
+   The first-visit film (docs/superpowers/specs/2026-12-25-v04-intro-film-design.md). Here is how every scene looks when it is finished, in three layouts:
      high   one scene fills the screen, its sentence over its picture: a phone, a tablet held upright
      low    one scene fills the screen, its sentence beside its picture: a phone on its side, any other small screen that is broader than high
      wide   from 821 x 560 px: one page of a manga, with a panel for each scene

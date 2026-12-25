@@ -5,7 +5,7 @@ import page1 from "./art/page-1.webp";
 import page3 from "./art/page-3.webp";
 import page4 from "./art/page-4.webp";
 import page5 from "./art/page-5.webp";
-import styles from "./film.module.css";
+import styles from "./filmStyle";
 
 /** Where a scene is in the film: not come yet, on now, or done. The motion is CSS on this mark; the resting style of "now" and "done" is the finished picture. */
 export type Play = "none" | "now" | "done";
