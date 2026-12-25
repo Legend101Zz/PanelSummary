@@ -374,7 +374,7 @@ describe("the film over the feed", () => {
     page.visibilityState = "hidden";
     const g = (await pageLoad())(GUEST);
     await g.settle();
-    expect([g.cover(), file.asked, note(), timers.size]).toEqual([true, 0, null, 0]); // its time runs only while somebody looks
+    expect([g.cover(), file.asked, note(), timers.size]).toEqual([true, 0, null, 0]); // its time begins when somebody looks
     does("visibilitychange");
     await g.settle();
     expect(file.asked).toBe(0);

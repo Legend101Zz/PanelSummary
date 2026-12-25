@@ -85,7 +85,8 @@ export function IntroGate() {
     if (!cover) return;
     up.current = true;
     let timer = 0;
-    // a tab in the background waits: the time runs only while somebody looks
+    // A tab that nobody has looked at yet waits, and its time begins when somebody does. From then on it runs, also when they look away again: a film that is
+    // here by then waits in its first scene (useFilmClock).
     const look = () => {
       if (document.visibilityState !== "visible") return;
       document.removeEventListener("visibilitychange", look);
