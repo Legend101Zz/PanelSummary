@@ -336,8 +336,9 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
    **To see it again**, also when signed in: Settings, About, "Watch the intro". Or a new private window. (All private windows that are open at one time count as one
    browser: close them all first.)
-   - No film, only the feed: somebody pressed something while the page was still loading, or a file took more than 4 seconds. Try once more in a new
-     private window. Still none: Settings, About, "Watch the intro" says whether the film itself can be loaded.
+   - No film, only the feed: somebody pressed something while the page was still loading, a file took more than 4 seconds, or this browser keeps nothing for
+     any site (it would get the film at every visit, so it gets none). Try once more in a new private window. Still none: Settings, About, "Watch the intro"
+     says whether the film itself can be loaded.
    - Something is wrong with it: "The film off", below. The site does not need it.
 
 **Undo** Nothing to undo.
