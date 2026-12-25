@@ -271,8 +271,11 @@ async function readScreen(page) {
 
 const visibleButtons = (page, name) => page.getByRole("button", { name }).evaluateAll((els) => els.filter((e) => e.getClientRects().length > 0).length);
 
+/** The page itself: the loading shape that stands before it is a <main> too, with aria-busy. A page that stays on it is a FAIL. */
+const LOADED = 'main:not([aria-busy="true"])';
+
 /** One screen: open it, check it, take the PNG. `extra(page, tag)` runs after the PNG (may add checks and PNGs of its own). */
-async function screen(page, { slug, path, status = 200, ready = "main", prep, checks, extra, tag, theme, gallery = false }) {
+async function screen(page, { slug, path, status = 200, ready = LOADED, prep, checks, extra, tag, theme, gallery = false }) {
   const label = `${slug} ${tag}`;
   let resp = null;
   try {
@@ -355,7 +358,6 @@ for (const theme of ["light", "dark"]) {
         ...common,
         slug: `book-${id8}`,
         path: `/books/${id}`,
-        ready: "main[data-state], main",
         checks: async (p) => {
           if (k.before) {
             const n = await visibleButtons(p, /Generate manga/i);
