@@ -140,4 +140,10 @@ describe("nextForSignIn (the server takes a next of at most 512 characters)", ()
   it("falls back to / when even the path is too long", () => {
     expect(nextForSignIn("/" + "a".repeat(600), "")).toBe("/");
   });
+  it("never names a secret link, which would stand in the logs on the way: it is the feed then", () => {
+    for (const path of ["/s/sEcret_link-0123456789abcdefghijklmnopqrstu", "/s/x/", "/%73/x", "/s"]) expect(nextForSignIn(path, "?debug=1"), path).toBe("/feed");
+    expect(nextForSignIn("/m/b1/3", "")).toBe("/m/b1/3");
+    expect(nextForSignIn("/m/b1/3", "?part=e1")).toBe("/m/b1/3?part=e1");
+    expect(nextForSignIn("/s/x", "?part=e1")).toBe("/feed");
+  });
 });

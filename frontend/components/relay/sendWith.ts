@@ -1,6 +1,6 @@
 import { ApiError, type WhoPays } from "@/lib/api";
 import { OWN_KEY, SOMEONE_ELSE } from "@/lib/words";
-import type { Ready, Relay } from "./RelayProvider";
+import type { Ready, Relay } from "./relay";
 
 type Started = { edition: { id: string; book_id: string } };
 

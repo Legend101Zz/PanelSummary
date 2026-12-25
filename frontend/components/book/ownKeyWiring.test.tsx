@@ -4,7 +4,7 @@ import { ApiError, type BookDetail, type MeUser } from "@/lib/api";
 import { MeContext, type MeState } from "@/lib/me";
 import { elementsWith, emptyPage, stage } from "@/lib/testing/stage";
 import { PaidButton } from "@/components/ui";
-import { RelayContext, type Ready, type Relay } from "@/components/relay/RelayProvider";
+import { RelayContext, type Ready, type Relay } from "@/components/relay/relay";
 import BookPage from "@/app/(app)/books/[id]/page";
 import { EstimateCard } from "./EstimateCard";
 import { OutOfInk } from "./FreePages";

@@ -468,7 +468,7 @@ for (const [w, h] of SIZES) {
       return route.fulfill({ response: res, json: { ...(await res.json()), visibility: "private", mine: false, can_make: false, can_remove: false, owner_handle: "sample" } });
     }));
     await go(page, `/books/${HAPPY}`);
-    check((await keep.innerText()).trim() === "Private, only the person who made it and you can see it. Only they can make it public again.", t("on a member's private book the line says who sees it and who can make it public"));
+    check((await keep.innerText()).trim() === "Private, only the person who made it, you and people with a secret link, if there is one, can see it. Only its maker can make it public again.", t("on a member's private book the line says who sees it and who can make it public"));
     check((await sw.count()) === 0, t("on a member's private book there is no switch: the server lets only its maker make it public"));
     await checkLook(page, "main", t("a member's private book"));
     await shot(page, `owner-members-book-private-${sz}`);

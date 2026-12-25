@@ -16,7 +16,8 @@ import { MeContext } from "@/lib/me";
 import { keyState, readKey, removeKeys } from "@/lib/ownKey/keyStore";
 import { connectRelay } from "@/lib/ownKey/relayTab";
 import { emptyPage, stage } from "@/lib/testing/stage";
-import { RelayContext, RelayProvider, relayUrl, type Relay } from "./RelayProvider";
+import { RelayContext, type Relay } from "./relay";
+import { RelayProvider, relayUrl } from "./RelayProvider";
 
 const RUN: OwnKeyRun = { edition_id: "a".repeat(24), book_id: "b".repeat(24) };
 const PERSON: MeUser = { id: "u1", name: "Sample Writer", handle: "writer", email: "writer@example.test", role: "member", default_visibility: "public", welcomed: true, handle_can_change_on: null };
@@ -418,6 +419,29 @@ describe("while it draws", () => {
     void forgetKeys(); // signing out leaves the page at once
     expect(asks()).toBe(false);
     await s.settle();
+  });
+
+  it("a press on a mail address is no leaving: that one question is not asked, and each real one is", async () => {
+    let now = 5_000;
+    vi.stubGlobal("performance", { now: () => now });
+    const asks = () => {
+      const event = { preventDefault: vi.fn(), returnValue: undefined as unknown };
+      ring("beforeunload", event);
+      return event.preventDefault.mock.calls.length === 1;
+    };
+    const press = (protocol: string | null) => ring("click", { target: { closest: () => protocol && { protocol } } });
+    await opened();
+    press("mailto:");
+    expect(asks()).toBe(false);
+    expect(asks()).toBe(true); // the page is really left after it
+    press("mailto:");
+    now += 1_500; // this browser did not take it for leaving
+    expect(asks()).toBe(true);
+    press("mailto:");
+    press(null);
+    expect(asks()).toBe(true);
+    press("https:");
+    expect(asks()).toBe(true);
   });
 
   it("makes a new connection when the computer wakes up", async () => {

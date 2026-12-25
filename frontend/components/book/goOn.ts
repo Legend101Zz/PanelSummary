@@ -3,7 +3,7 @@
 import type { EditionDetail, GoOn, Lane, OwnKeyStart, ProviderStop, WhoPays } from "../../lib/api";
 import type { DrawWith } from "../../lib/prefs";
 import { OWN_KEY } from "../../lib/words";
-import type { KeyHere, Relay } from "../relay/RelayProvider";
+import type { KeyHere, Relay } from "../relay/relay";
 import { blockOf, blockRow, type FreeBlock, type FreeRefusal } from "./freeLogic";
 
 /** What stands where the own key would draw. "look": this browser has not said yet whether it has a key, and the place is held. `said`: the reason is the answer to a press. */

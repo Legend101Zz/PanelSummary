@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { BookDetail, EditionDetail, EditionPageSummary, EditionStatus, FreeState, Lane, OwnKeyStop, PageStatus, Preflight } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { MeProvider, type MeState } from "@/lib/me";
-import type { KeyHere } from "@/components/relay/RelayProvider";
+import type { KeyHere } from "@/components/relay/relay";
 import { BookHero } from "./BookHero";
 import { EstimateCard } from "./EstimateCard";
 import type { FreeView } from "./FreePages";

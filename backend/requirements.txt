@@ -16,6 +16,9 @@ pymongo==4.10.1
 # --- PDF parsing and page images ---
 PyMuPDF==1.24.14
 
+# --- The picture beside a shared link: draws an SVG (app/card_child.py) ---
+resvg-py==0.5.0            # MIT; resvg in it is Apache-2.0 or MIT. It draws what members made: read what changed before you change this
+
 # --- Configuration and models ---
 pydantic==2.10.3
 pydantic-settings==2.6.1

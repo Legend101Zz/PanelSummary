@@ -1,7 +1,5 @@
 import type { NextRequest } from "next/server";
-
-/** The session cookie: its name on https, and on this machine (backend/app/sessions.py). */
-const SESSION_COOKIES = ["__Host-ps_session", "ps_session"];
+import { hasSession } from "@/lib/sessionCookie";
 
 /**
  * `/` is no page of its own: a visitor starts in the feed, a signed-in person on their shelf. It goes by the cookie alone (no question to the API,
@@ -9,6 +7,5 @@ const SESSION_COOKIES = ["__Host-ps_session", "ps_session"];
  * nobody may keep the answer (a redirect in next.config.ts can't say that: Next sends it without the address's headers).
  */
 export function GET(request: NextRequest) {
-  const signedIn = SESSION_COOKIES.some((name) => request.cookies.get(name)?.value);
-  return new Response(null, { status: 307, headers: { Location: `${signedIn ? "/shelf" : "/feed"}${request.nextUrl.search}`, "Cache-Control": "no-store" } });
+  return new Response(null, { status: 307, headers: { Location: `${hasSession(request.cookies) ? "/shelf" : "/feed"}${request.nextUrl.search}`, "Cache-Control": "no-store" } });
 }

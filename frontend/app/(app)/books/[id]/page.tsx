@@ -14,6 +14,7 @@ import {
   getPreflight,
   getStatus,
   isActive,
+  isDrawn,
   listEditions,
   loadPage,
   redrawPage,
@@ -37,7 +38,7 @@ import { useOperatorHints } from "@/lib/operator";
 import { isSiteOwner, mayUseOwnKey, useMe, useSignedIn } from "@/lib/me";
 import { OUT_OF_INK_SAID, OWN_KEY, PAID_AGAIN, WITH_OURS, bookLoadErrorLine, bookOfflineLine, readButton, shelfLabel } from "@/lib/words";
 import { BottomBar, Button, KeyIcon, Notice, PaidButton, PencilIcon, StepList, TextLink } from "@/components/ui";
-import { PAIR, useRelay } from "@/components/relay/RelayProvider";
+import { PAIR, useRelay } from "@/components/relay/relay";
 import { sendWith } from "@/components/relay/sendWith";
 import { BookHero, heroMadeBy, type HeroState } from "@/components/book/BookHero";
 import { BookSkeleton } from "@/components/book/BookSkeleton";
@@ -199,16 +200,23 @@ export default function BookPage() {
   // ---- loading ---------------------------------------------------------------
   // How often Keep private was answered: a book that was asked for before that does not know it yet.
   const choices = useRef(0);
+  /** Keep private was pressed and is on its way to this. */
+  const [turning, setTurning] = useState<BookDetail["turning"]>();
+  const [askBook] = useState(createInOrder);
   const loadBook = useCallback(async () => {
     const before = choices.current;
+    const isNews = askBook();
     try {
       const found = await getBook(bookId);
-      setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility } : found));
+      if (!isNews()) return;
+      setBook((b) => (b && choices.current !== before ? { ...found, visibility: b.visibility, hasLink: b.hasLink } : found));
       setLoadError(null);
     } catch (e) {
+      if (!isNews()) return;
       setLoadError((before) => afterFailedLoad(before, e));
+      setBook((b) => b && { ...b, hasLink: undefined }); // the share menu may have made one since
     }
-  }, [bookId]);
+  }, [bookId, askBook]);
   // a book that this person can draw more of has a taller page: the next loading view is sized by the last one
   const readerOnly = book ? bookView(book) !== "maker" : null;
   useEffect(() => {
@@ -241,8 +249,10 @@ export default function BookPage() {
   const applyEdition = useCallback((next: EditionDetail) => {
     if (!reads.current.take(next)) return;
     if (!stopStillAsked(next)) setLocalStop(false);
-    if (initialReady.current === null) initialReady.current = next.pages.some((p) => p.page_number === 1 && p.status === "accepted");
+    if (initialReady.current === null) initialReady.current = isDrawn(next.pages, 1);
     setEdition(next);
+    // With its first page a newer part is the one that others see (backend/app/feed.py). The book may have been asked for before that.
+    if (isDrawn(next.pages, 1)) setBook((b) => (b && (b.feed_edition_id ?? "") < next.id ? { ...b, feed_edition_id: next.id, undrawn: false } : b));
     setEditionsLoaded(true);
     setRefused((r) => (r && !isStart(r.kind) ? refusalAfter(r, goOnAnswer(r, next), Date.now()) : r));
   }, []);
@@ -800,14 +810,15 @@ export default function BookPage() {
   const undrawn = !!book.undrawn && !edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted");
   const chosen = (visibility: "public" | "private") => {
     choices.current += 1;
-    setBook((b) => (b ? { ...b, visibility } : b));
+    setBook((b) => (b ? { ...b, visibility, hasLink: visibility !== "private" && b.hasLink } : b)); // the switch ends a secret link
     void loadBook(); // the site owner may have hidden it since: then there is no switch any more
   };
-  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={{ ...book, undrawn }} onChanged={chosen} onGone={loadBook} />;
+  const seen = { ...book, undrawn, turning };
+  const keepPrivate = book.hidden ? <HiddenNote book={book} /> : <KeepPrivate book={seen} onChanged={chosen} onTurning={setTurning} onGone={loadBook} />;
   if (kind !== "maker") {
     // a run that waits or is being drawn may be stopped by its maker and by the site owner
     const waits = book.can_edit ? { onStop: stop, stopping, stopError: stopErrorFor(stopError, edition) } : {};
-    return <VisitorBook {...waits} bookId={bookId} book={book} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} removeBook={removeBook} />;
+    return <VisitorBook {...waits} bookId={bookId} book={seen} edition={edition} coverSvg={coverSvg} lastRead={lastRead} parts={parts} keepPrivate={kind === "owner-no-make" ? keepPrivate : undefined} onShare={loadBook} removeBook={removeBook} />;
   }
 
   // ---- derived ---------------------------------------------------------------------
@@ -994,7 +1005,7 @@ export default function BookPage() {
     body = (
       <RunPanel
         bookId={bookId}
-        book={book}
+        book={seen}
         edition={edition}
         state={runState}
         now={now}
@@ -1021,6 +1032,7 @@ export default function BookPage() {
         own={ownView}
         ways={ways}
         keepPrivate={keepPrivate}
+        onShare={loadBook}
       />
     );
   }

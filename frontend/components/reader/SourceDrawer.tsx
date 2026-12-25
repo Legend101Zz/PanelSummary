@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { forwardRef, useEffect, useRef } from "react";
 import type { EditionPage, Fidelity, SourceRef } from "@/lib/api";
+import { fetchAhead } from "@/lib/fetchAhead";
 import { FIDELITY_HINT, FIDELITY_LABEL, sourcesIntro, voiceLabel } from "@/lib/words";
 import { CloseIcon, ExternalIcon, IconButton } from "@/components/ui";
 import { speakerNames, transcript, uniquePages } from "./transcript";
@@ -57,7 +58,7 @@ export const SourceDrawer = forwardRef<HTMLHeadingElement, Props>(function Sourc
         {pages.map((p, i) => (
           <span key={p} className={styles.srcItem}>
             {i > 0 ? (i === pages.length - 1 ? "and " : ", ") : null}
-            <Link href={sourceHref(p)} className={styles.srcLink}>
+            <Link href={sourceHref(p)} prefetch={fetchAhead(sourceHref(p))} className={styles.srcLink}>
               <ExternalIcon size={16} />
               PDF page {p}
             </Link>

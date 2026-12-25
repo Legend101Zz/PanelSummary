@@ -77,6 +77,12 @@ export interface BookAccess {
   undrawn?: boolean;
   /** The site owner hid it (backend/app/hiding.py): `visibility` is "private" then, and its maker can't change that. Only its maker and the site owner are told. */
   hidden?: boolean;
+  /** The edition that the feed and the preview pictures are of. Null while page 1 was never drawn. */
+  feed_edition_id?: string | null;
+  /** The title as others read it: when the PDF names none, `title` is the name of the file, which is for those who may edit the book. Told to them alone, and not by an older server. */
+  title_for_others?: string;
+  /** Not from the server: Keep private was pressed, and nobody has said yet whether it is this now. */
+  turning?: "public" | "private";
 }
 
 export interface LibraryBook extends Book, BookAccess {
@@ -94,6 +100,8 @@ export interface BookSection {
 export interface BookDetail extends Book, BookAccess {
   /** The person who asks may remove the book. Told on the book's own answer, to those who may edit it. */
   can_remove?: boolean;
+  /** It has a secret link. Told to its maker alone, never in a list. While the manga is public an older link still opens it. Which link it is, the share menu alone asks (askSecret). */
+  hasLink?: boolean;
   sections: BookSection[];
   /** Words per PDF page, index = PDF page - 1. A page with no body text is 0. Empty before the PDF is parsed. */
   page_words?: number[];
@@ -485,12 +493,12 @@ async function request<T>(path: string, init?: RequestInit, limitMs = init?.meth
   }
 }
 
-const post = <T>(path: string, body?: unknown, limitMs?: number) =>
+const post = <T>(path: string, body?: unknown, limitMs?: number, headers?: Record<string, string>) =>
   request<T>(
     path,
     {
       method: "POST",
-      ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) }),
     },
     limitMs,
   );
@@ -574,6 +582,8 @@ export interface FeedItem {
   drawing: boolean;
   mine: boolean;
   saved: boolean;
+  /** As in BookAccess: `title` can be the name of the file for its maker and for the site owner. */
+  title_for_others?: string;
 }
 export interface FeedAnswer {
   items: FeedItem[];
@@ -589,6 +599,11 @@ export const getFeed = (opts: { cursor?: string; start?: string } = {}) => {
 };
 /** Keep a book private, or make it public again. Only its owner may. */
 export const setVisibility = (bookId: string, visibility: "public" | "private") => post<LibraryBook>(`/books/${bookId}/visibility`, { visibility });
+/**
+ * Make the secret link of your own private manga, or turn it off; made again, it is the same as long as it is on. 409 when the manga is public, 404 when it is
+ * not there for you (any more), also when nobody is signed in. `card`: the address of its picture.
+ */
+export const setLink = (bookId: string, on: boolean) => post<{ link: string | null; card: string | null }>(`/books/${bookId}/link`, { on });
 /** Keep somebody else's public manga on your shelf, or take it off. 401 for a guest, 404 when it can't be read (any more), 409 for your own. Taking off always works. */
 export const saveBook = (bookId: string, saved: boolean) => post<{ saved: boolean }>(`/books/${bookId}/save`, { saved });
 
@@ -600,7 +615,8 @@ export const NOTE_MAX = 300;
 /** The dialog does not close while a report is being sent, so this is no longer than a person waits. */
 export const REPORT_LIMIT_MS = 12_000;
 /** Tell the site owner about a manga, also as a guest. The report doesn't say who sent it. 404 when it can't be read (any more). */
-export const reportBook = (bookId: string, reason: ReportReason, note: string) => post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS);
+export const reportBook = (bookId: string, reason: ReportReason, note: string, headers?: Record<string, string>) =>
+  post<{ ok: boolean }>(`/books/${bookId}/report`, { reason, note }, REPORT_LIMIT_MS, headers);
 
 /** Everything that was reported about one manga. */
 export interface ReportedBook {
@@ -628,7 +644,12 @@ export const setHidden = (bookId: string, hidden: boolean) => post<{ hidden: boo
 export const removeBook = async (bookId: string): Promise<void> => {
   await post<{ ok: boolean }>(`/books/${bookId}/remove`);
 };
-export const getBook = (bookId: string) => request<BookDetail>(`/books/${bookId}`);
+type BookAnswer = Omit<BookDetail, "hasLink"> & { link?: string | null };
+/** What a page may keep of a book: that there is a secret link, never the link. */
+const forPage = ({ link, ...book }: BookAnswer): BookDetail => ({ ...book, hasLink: !!link });
+export const getBook = (bookId: string) => request<BookAnswer>(`/books/${bookId}`).then(forPage);
+/** The book with its secret link in it: for the share menu, which keeps it as long as it is open. */
+export const askSecret = (bookId: string) => request<BookAnswer>(`/books/${bookId}`);
 export const getPdfInfo = (bookId: string) => request<PdfInfo>(`/books/${bookId}/pdf/info`);
 export const pdfPageUrl = (bookId: string, page: number, scale = 2) => `${API_URL}/books/${bookId}/pdf/page/${page}?scale=${scale}`;
 /** Ask for a page picture again only to hear why there was none: a refusal throws ApiError with the server's sentence. The picture itself is not used. */
@@ -750,8 +771,9 @@ export const PAGES_KEPT = 64;
 const pageCache = new Map<string, { asked: Promise<EditionPage>; page?: EditionPage }>();
 const pageKey = (editionId: string, page: number) => `${editionId}:${page}`;
 
-export function loadPage(editionId: string, page: number, { fresh = false } = {}): Promise<EditionPage> {
-  const key = pageKey(editionId, page);
+export const loadPage = (editionId: string, page: number, { fresh = false } = {}): Promise<EditionPage> => keepPage(pageKey(editionId, page), () => getEditionPage(editionId, page), fresh);
+
+function keepPage(key: string, ask: () => Promise<EditionPage>, fresh = false): Promise<EditionPage> {
   const cached = pageCache.get(key);
   pageCache.delete(key); // set again below: the last one asked for stands last
   if (cached && !fresh) {
@@ -759,7 +781,7 @@ export function loadPage(editionId: string, page: number, { fresh = false } = {}
     return cached.asked;
   }
   const kept: { asked: Promise<EditionPage>; page?: EditionPage } = {
-    asked: getEditionPage(editionId, page).then((result) => {
+    asked: ask().then((result) => {
       // only an accepted page is final; anything else is fetched again next time
       if (result.status !== "accepted") pageCache.delete(key);
       else kept.page = result;
@@ -775,8 +797,41 @@ export function loadPage(editionId: string, page: number, { fresh = false } = {}
 /** A page that is here already, without asking: a screen can draw it at once, with no loading view in between. */
 export const loadedPage = (editionId: string, page: number): EditionPage | null => pageCache.get(pageKey(editionId, page))?.page ?? null;
 
+/** What a secret link is of (server: backend/app/links.py): the book, and the address of its preview picture. */
+export interface LinkedBook {
+  book_id: string;
+  card: string;
+}
+
+/**
+ * What a secret link opens. It goes with each request in a header: an address stands in logs and in the browser's history. The pages are kept apart
+ * from those that were read without it, or with another one: a page is only for who may read it.
+ */
+export const withLink = (link: string) => {
+  const headers = { "X-Share-Link": link };
+  const read = <T>(path: string) => request<T>(path, { headers });
+  return {
+    /** 404 once the link was turned off. The reader asks with each page, and once more when no answer came: together no longer than for anything else. */
+    whose: () => request<LinkedBook>("/links/me", { headers }, READ_LIMIT_MS / 2),
+    getBook: (bookId: string) => read<BookAnswer>(`/books/${bookId}`).then(forPage),
+    listEditions: (bookId: string) => read<Edition[]>(`/books/${bookId}/editions`),
+    getEdition: (editionId: string) => read<EditionDetail>(`/editions/${editionId}`),
+    loadPage: (editionId: string, page: number) => keepPage(`${link}:${pageKey(editionId, page)}`, () => read<EditionPage>(`/editions/${editionId}/pages/${page}`)),
+    reportBook: (bookId: string, reason: ReportReason, note: string) => reportBook(bookId, reason, note, headers),
+  };
+};
+
 export const ACTIVE_EDITION: readonly EditionStatus[] = ["queued", "understanding", "planning", "drawing"];
 export const isActive = (status: EditionStatus | undefined | null) => !!status && ACTIVE_EDITION.includes(status);
+/**
+ * The edition of a shared page: the one in the feed (`feed_edition_id` of the book), which its preview picture is of too. Where that is not known, or is none
+ * of these, the newest that has a drawn page. The newest of all can be one that is only being drawn.
+ */
+export const editionShown = <E extends Pick<Edition, "id" | "pages_accepted">>(editions: E[], inFeed?: string | null): E | undefined =>
+  editions.find((e) => e.id === inFeed) ?? editions.find((e) => e.pages_accepted > 0) ?? editions[0];
+export const isDrawn = (pages: Pick<EditionPageSummary, "page_number" | "status">[], page: number): boolean => pages.some((p) => p.page_number === page && p.status === "accepted");
+/** Whether a link to this manga may name this edition (`?part=`): it is one of this very manga, and its first page is drawn. The picture has the same rule (`is_a_part`, backend/app/cards.py). */
+export const isPartOf = ({ book_id, pages }: Pick<EditionDetail, "book_id" | "pages">, bookId: string): boolean => book_id === bookId && isDrawn(pages, 1);
 
 // ---------------------------------------------------------------------------
 // Server status (GET /status). Never holds a key, a token or a database URL.

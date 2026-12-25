@@ -22,19 +22,51 @@ beforeEach(() => {
 
 function used(first: "public" | "private") {
   const told: string[] = [];
-  const s = stage(KeepPrivate, { book: book(first), onChanged: (v: string) => told.push(v) } as KeepPrivateProps, [[MeContext, ME]]);
+  const turning: unknown[] = [];
+  const s = stage(KeepPrivate, { book: book(first), onChanged: (v: string) => told.push(v), onTurning: (to: unknown) => turning.push(to) } as KeepPrivateProps, [[MeContext, ME]]);
   const body = () => s.props(KeepPrivateBody)!;
   return {
     told,
+    turning,
     body,
     async press(next: "public" | "private") {
       body().onChoose(next);
       await s.settle();
     },
+    settle: s.settle,
     /** The page has looked again. */
     now: (visibility: "public" | "private") => s.again({ book: book(visibility) }),
   };
 }
+
+describe("what is on its way is told at the press, and its end with the answer", () => {
+  it("a save that worked, one that was refused, and one whose answer was lost", async () => {
+    const k = used("public");
+    await k.press("private");
+    expect(k.turning).toEqual(["private", undefined]);
+    server.save = async () => Promise.reject(new ApiError("no", 409));
+    await k.press("public");
+    expect(k.turning.slice(2)).toEqual(["public", undefined]);
+    server.save = async () => Promise.reject(new ApiError("no answer", 0));
+    server.book = async () => ({ visibility: "private" });
+    await k.press("public");
+    expect(k.turning.slice(4)).toEqual(["public", undefined]);
+  });
+
+  it("two quick presses: it ends with the answer to the last one", async () => {
+    const answers: (() => void)[] = [];
+    server.save = (next) => new Promise((r) => answers.push(() => r({ visibility: next })));
+    const k = used("public");
+    await k.press("private");
+    await k.press("public");
+    answers[0]();
+    await k.settle();
+    expect(k.turning).toEqual(["private", "public"]);
+    answers[1]();
+    await k.settle();
+    expect([k.turning, k.told]).toEqual([["private", "public", undefined], ["public"]]);
+  });
+});
 
 describe("a saved choice stays where it is", () => {
   it("until the page knows it too, also when the page looks and does not know it yet", async () => {

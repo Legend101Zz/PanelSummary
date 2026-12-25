@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, closeReport, deleteAccount, generateEdition, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe } from "@/lib/api";
+import { API_URL, ApiError, PAGES_KEPT, READ_LIMIT_MS, WRITE_LIMIT_MS, approvePlan, askSecret, closeReport, deleteAccount, generateEdition, getBook, getFeed, getMe, getPreflight, getReports, listBooks, loadPage, loadedPage, redrawPage, reportBook, resumeEdition, saveBook, setHidden, setVisibility, signInUrl, signOut, updateMe, withLink } from "@/lib/api";
 
 const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
@@ -95,6 +95,75 @@ describe("the pages that are kept", () => {
     vi.stubGlobal("fetch", async () => answer({ page_number: 1, status: "pending", svg: null }));
     await loadPage("waiting", 1);
     expect(loadedPage("waiting", 1)).toBeNull();
+  });
+});
+
+describe("a manga that a secret link opens", () => {
+  const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
+  const heard = (svg = "<svg/>") => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => answer({ status: "accepted", svg }));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const linkOf = (init: RequestInit) => new Headers(init.headers).get("X-Share-Link");
+
+  it("every read and the report send the link in the header, with the person's cookie, and no address has it", async () => {
+    const fetchMock = heard();
+    const read = withLink(LINK);
+    await read.whose();
+    await read.getBook("b1");
+    await read.listEditions("b1");
+    await read.getEdition("e-linked");
+    await read.loadPage("e-linked", 3);
+    await read.reportBook("b1", "other", "a note");
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/links/me", "/books/b1", "/books/b1/editions", "/editions/e-linked", "/editions/e-linked/pages/3", "/books/b1/report"].map((p) => API_URL + p));
+    for (const [url, init] of fetchMock.mock.calls) {
+      expect(linkOf(init), url).toBe(LINK);
+      expect(init, url).toMatchObject({ credentials: "include", cache: "no-store" });
+      expect(JSON.stringify([url, init.body ?? ""])).not.toContain(LINK);
+    }
+    const [, report] = fetchMock.mock.calls[5];
+    expect(report).toMatchObject({ method: "POST", body: JSON.stringify({ reason: "other", note: "a note" }) });
+    expect(new Headers(report.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("a page gets to know that there is a link, not which; the share menu alone asks for it", async () => {
+    for (const [link, hasLink] of [[LINK, true], [null, false], [undefined, false]] as const) {
+      vi.stubGlobal("fetch", async () => answer({ id: "b1", title: "Four Tales", link }));
+      for (const found of [await getBook("b1"), await withLink("another").getBook("b1")]) expect(found).toEqual({ id: "b1", title: "Four Tales", hasLink });
+      expect((await askSecret("b1")).link).toBe(link);
+    }
+  });
+
+  it("a read without a link sends no such header", async () => {
+    const fetchMock = heard();
+    await withLink(LINK).getBook("b1");
+    await getBook("b1");
+    await loadPage("e-plain", 1);
+    await reportBook("b1", "other", "");
+    expect(fetchMock.mock.calls.map(([, init]) => linkOf(init))).toEqual([LINK, null, null, null]);
+  });
+
+  it("a page that was read with a link is not given to a view without it, nor to one with another link, nor the other way round", async () => {
+    const fetchMock = heard("<svg>link</svg>");
+    const other = LINK.replace("sEcret", "0ther_");
+    expect((await withLink(LINK).loadPage("e-both", 1)).svg).toBe("<svg>link</svg>");
+    expect(loadedPage("e-both", 1)).toBeNull();
+    heard("<svg>plain</svg>");
+    expect((await loadPage("e-both", 1)).svg).toBe("<svg>plain</svg>");
+    heard("<svg>other</svg>");
+    expect((await withLink(other).loadPage("e-both", 1)).svg).toBe("<svg>other</svg>");
+    // each is kept where it belongs
+    expect((await withLink(LINK).loadPage("e-both", 1)).svg).toBe("<svg>link</svg>");
+    expect((await loadPage("e-both", 1)).svg).toBe("<svg>plain</svg>");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("what a refusal says holds no link", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => answer({ detail: "Nothing is here." }, 404)));
+    const error = await withLink(LINK).whose().catch((e: ApiError) => e);
+    expect(error).toMatchObject({ status: 404 });
+    expect(`${(error as Error).stack}${JSON.stringify(error)}`).not.toContain(LINK);
   });
 });
 

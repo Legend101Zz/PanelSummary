@@ -4,7 +4,7 @@ import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react"
 import { Modal } from "@/components/account/Modal";
 import modal from "@/components/account/Modal.module.css";
 import { Button, RadioList, Starburst } from "@/components/ui";
-import { ApiError, NOTE_MAX, reportBook, type ReportReason } from "@/lib/api";
+import { ApiError, NOTE_MAX, reportBook, withLink, type ReportReason } from "@/lib/api";
 import { FEED, REPORT } from "@/lib/words";
 import { reportError } from "./reportError";
 import styles from "./ReportDialog.module.css";
@@ -15,6 +15,8 @@ const FEW = 50;
 
 export interface ReportDialogProps {
   bookId: string;
+  /** The secret link that this person reads it with: without it the server would say that there is no such manga. */
+  link?: string;
   /** The dialog closes. `gone`: it had said that the manga is not there any more. */
   onClose: (gone: boolean) => void;
   returnFocusTo?: HTMLElement | null;
@@ -22,7 +24,7 @@ export interface ReportDialogProps {
 }
 
 /** "Report this manga": a reason, a few words, and one request for each press. What the person wrote stays until it has arrived. */
-export function ReportDialog({ bookId, onClose, returnFocusTo = null, closing = false }: ReportDialogProps) {
+export function ReportDialog({ bookId, link, onClose, returnFocusTo = null, closing = false }: ReportDialogProps) {
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const outcome = useRef<HTMLParagraphElement>(null);
@@ -50,7 +52,7 @@ export function ReportDialog({ bookId, onClose, returnFocusTo = null, closing = 
     setProblem("");
     const end = (how: "sent" | "gone") => setEnded({ how, room: form.current?.offsetHeight ?? 0 });
     try {
-      await reportBook(bookId, reason, note.trim());
+      await (link ? withLink(link).reportBook : reportBook)(bookId, reason, note.trim());
       end("sent");
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) end("gone");

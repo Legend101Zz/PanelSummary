@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import type { BookDetail, BookParts, EditionDetail } from "@/lib/api";
 import { isActive } from "@/lib/api";
 import { failedReason, readButton, stageLine, stoppedLine } from "@/lib/words";
+import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { partToShare } from "@/components/share/partToShare";
 import { BookIcon, Button, Notice, StopIcon } from "@/components/ui";
 import { BookHero, heroMadeBy, type HeroState } from "./BookHero";
 import { Contents } from "./ContentsAbout";
@@ -53,6 +55,8 @@ export interface VisitorBookProps {
   parts?: BookParts | null;
   /** Keep private, for an owner who may edit the book but not make: it is the only control a reader's page can have. */
   keepPrivate?: ReactNode;
+  /** Read the book again: the share menu made or found something. */
+  onShare?: () => void;
   /** Remove this book, the last control of the page. It draws itself only for the person who has the book. */
   removeBook?: ReactNode;
   /** For who may edit the book: the site owner on a member's book, and its maker while making is closed (a run of theirs keeps its place in the line). They may stop it. */
@@ -67,7 +71,7 @@ export interface VisitorBookProps {
  * estimate, no cost, no page beats, no stop reason and no source link (unless the person may see the source). Every number it shows is one
  * of the reduced views the server gives.
  */
-export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, keepPrivate, removeBook, onStop, stopping = false, stopError = null }: VisitorBookProps) {
+export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, keepPrivate, onShare, removeBook, onStop, stopping = false, stopError = null }: VisitorBookProps) {
   const state = visitorState(book, edition);
   const acceptedCount = edition?.pages.filter((p) => p.status === "accepted").length ?? 0;
   const page1Accepted = edition?.pages.some((p) => p.page_number === 1 && p.status === "accepted") ?? false;
@@ -79,6 +83,10 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
   const mayStop = !!onStop && book.can_edit;
   const stopAnswer = useStopAnswer(stoppable, stopping, edition);
   const answerRef = useTakesFocus<HTMLParagraphElement>(mayStop && stopAnswer !== null);
+  // The site owner can make a member's manga private here, and then nobody but its maker can share it. Its place stays, so that the switch under it does not move.
+  const sharable = canShare(book);
+  const hadShare = useRef(false);
+  if (sharable) hadShare.current = true;
   const gridState: BookPageState = state === "reading" || state === "loading" ? "drawing" : state;
   return (
     <main id="main" className={styles.main} data-state={state} data-page="visitor">
@@ -108,6 +116,7 @@ export function VisitorBook({ bookId, book, edition, coverSvg, lastRead, parts, 
             <Button variant="primary" size="lg" href={href} iconStart={<BookIcon size={22} />}>
               {label}
             </Button>
+            {hadShare.current ? <ShareButton book={book} part={partToShare(edition, book)} size="lg" onChange={onShare} className={sharable ? undefined : styles.unseen} /> : null}
           </div>
         ) : null}
         {canRead && hint ? <p className={styles.soft}>{hint}</p> : null}

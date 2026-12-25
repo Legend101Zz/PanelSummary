@@ -27,7 +27,7 @@ from typing import Any, Literal, Optional
 
 import pymongo
 from beanie import Document
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 def utcnow() -> datetime:
@@ -69,6 +69,9 @@ JobStatus = Literal["queued", "running", "succeeded", "completed_with_failures",
 
 
 class LibraryBook(Document):
+    # The error about a row that can't be read quotes a piece of it, and stands in the log: not one with the secret link.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     title: str
     # The title is made from the uploaded file's name, which may name a person: see ``access.shown_title``.
     title_from_file: bool = False
@@ -100,6 +103,10 @@ class LibraryBook(Document):
     # A random text, new with each save and each report of the book: it tells a deletion that one came in between
     # (app/saves.py), and nothing else.
     save_mark: Optional[str] = None
+    # The secret link that opens this book to who sends it while it is private, and the address of its preview picture. Both
+    # are there or neither (app/links.py). Neither is ever written to a log, so ``repr`` leaves them out.
+    share_link: Optional[str] = Field(None, repr=False)
+    share_card: Optional[str] = Field(None, repr=False)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -109,6 +116,10 @@ class LibraryBook(Document):
             # One person holds a PDF once; two people may hold the same PDF.
             pymongo.IndexModel([("owner_id", 1), ("pdf_hash", 1)], unique=True),
             pymongo.IndexModel([("visibility", 1), ("hidden_at", 1), ("feed_at", -1), ("_id", -1)], name="feed_order"),
+            # Only the books that have a text there are in these two. Not by ``$type``, as ``google_sub`` below: MongoDB would
+            # not use the index for a look-up by the text then, and read every book.
+            pymongo.IndexModel([("share_link", 1)], unique=True, partialFilterExpression={"share_link": {"$gt": ""}}),
+            pymongo.IndexModel([("share_card", 1)], unique=True, partialFilterExpression={"share_card": {"$gt": ""}}),
         ]
 
 

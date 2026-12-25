@@ -63,9 +63,12 @@ which parts of the book it adapts, and the reader can show them.
 - **A reader made for manga.** Page mode on a desktop, panel-by-panel mode on a phone, a page picker for long books,
   and a light and a dark theme. The app screens use the v0.4 "Weekly Shonen" look: hard black lines, flat
   shadows and one orange main action ([`docs/design/README.md`](docs/design/README.md)).
+- **Share links.** Anybody can send the link of a public manga, or of one page of it. For a private manga its maker can make a
+  secret link: whoever has it reads the manga without an account, until the maker turns it off. A chat shows the page and
+  the title beside the link, and may keep them.
 - **Runs on your computer.** Your books and pages stay in a local database. Only the book text and page previews go
   to MiniMax. The app makes no other third-party request (but for the sign-in with Google, when you set it up) and has no
-  telemetry.
+  telemetry. "Share to" opens WhatsApp, X, Telegram or your mail program only when you press it.
 - **With a key of your own.** A site can let people draw with their own MiniMax key. It stays in their browser and never
   comes to the server: [how that works, and how to check it](#your-own-model-key).
 - **Low cost.** A whole book cost about $0.70 to $2.00 in the v0.3 runs (estimates at MiniMax-M3 rates, not a bill).
@@ -383,6 +386,13 @@ Run it with the same settings file the service uses (`MONGODB_URL`, `DB_NAME` an
 everything). The steps for a live site, each with a check and an undo, are in
 [`docs/v0.4/STEP2-GO-LIVE.md`](docs/v0.4/STEP2-GO-LIVE.md).
 
+### Share links on a live site
+
+The web server of the app writes the title and the picture of a shared page into its head, for the chat apps. It reads two settings of its own for
+that: `API_INTERNAL_URL` (where it reaches the API) and `WEB_ORIGIN` (the address of the site). Without them the links work, but a chat may
+show no title and no picture. A secret link must also stay out of the logs of the proxy and of MongoDB: the steps are in
+[`docs/v0.4/STEP4-GO-LIVE.md`](docs/v0.4/STEP4-GO-LIVE.md). There is nothing to migrate.
+
 ### Move an existing library to step 3
 
 Step 3 shows people only the manga that stand in the feed. Give the finished ones their place before the new code runs, in the
@@ -481,6 +491,11 @@ In replay mode the first-run status line and Settings say "Replay worker: no Min
 13. **The sample.** "Read the sample" on the first run installs the built-in edition "Four Tales by
     Hans Christian Andersen" (18 pages, public-domain text). It makes no model call. It is a real
     v0.1 run, so it shows the run's real cost and time, and it is a first draft.
+14. **Share.** "Share" stands in the feed, on a volume of the shelf, on the book page and in the reader. For a public manga it
+    has the link and shows how it looks in a chat; from the reader you can send the page that you are on. No account is
+    needed, to send it or to read it. For a private manga only its maker has the button, and "Make a secret link" makes the
+    link. It works until the maker turns it off, makes the manga public and then private again, or removes it. Whoever has
+    it can pass it on. A stack on your own computer makes links to `localhost`, which open only there.
 
 ### What a failed page looks like
 
@@ -640,7 +655,8 @@ The limits that the tracks measured are listed here. The detail is in
 - **What leaves the computer.** Only the book text and page previews go to MiniMax: from the
   worker, or from the browser when a manga draws with [a person's own key](#your-own-model-key).
   "Test key" in Settings sends MiniMax one short greeting. If you set up the sign-in with Google, the
-  browser goes to Google for it and the API asks Google who signed in. The app makes no other
+  browser goes to Google for it and the API asks Google who signed in. The buttons under "Share to" are links: a
+  service learns of a manga only when you press one, or when somebody sends it a link. The app makes no other
   third-party request: the fonts are in the repository and Next.js telemetry is off.
 
 ## Roadmap
@@ -682,7 +698,8 @@ Some parts have their own licenses, and those licenses apply to them:
 
 - The fonts: SIL Open Font License 1.1. The license text is next to each font family, in an `OFL-*.txt` file:
   Bangers and Comic Neue in `frontend/public/fonts/`; Dela Gothic One, Anton and Zen Kaku Gothic New
-  in `frontend/public/fonts/ui/`; Bangers and Comic Neue in `packages/manga-render/fonts/`.
+  in `frontend/public/fonts/ui/`; Bangers and Comic Neue in `packages/manga-render/fonts/`; all five in `backend/app/card_fonts/`,
+  as whole TTF files from the [Google Fonts repository](https://github.com/google/fonts).
 - `.claude/skills/simple-english/`: MIT License (its own `LICENSE` file).
 - The books in `scripts/acceptance/books/` are public-domain texts from Project Gutenberg.
 - The two *Who Moved My Cheese?* example pages are © 1998 Spencer Johnson (see the note in [Examples](#examples)).

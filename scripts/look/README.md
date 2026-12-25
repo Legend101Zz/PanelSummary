@@ -136,8 +136,9 @@ PANELSUMMARY_DB_NAME=ps_frontend_fixture PANELSUMMARY_REPLAY_WORKER=scripts/fixt
 The Google values are test values: they only make the sign-in link appear (nothing here ever reaches Google), and the stack starts
 with sign-up open to everyone, which is what `account-check.mjs` expects.
 
-`MAKING=owner` closes the making of manga for members. `account-check.mjs`, `answers-check.mjs` and `visitor-check.mjs` read what people see
-while it is closed (`account-check.mjs` stops with one line on any other stack). Two things need `MAKING=open`, which is what `./start.sh` takes
+`MAKING=owner` closes the making of manga for members. `account-check.mjs`, `answers-check.mjs`, `visitor-check.mjs` and `shelf-check.mjs` read what
+people see while it is closed (`account-check.mjs` stops with one line on any other stack; `shelf-check.mjs` waits 30 s for each page of the member, whose
+first row is "Made by you" on an open stack). Two things need `MAKING=open`, which is what `./start.sh` takes
 when nothing is said: `journey-check.mjs`, and the rows of `shift-check.mjs` in which a member can make manga (on a closed stack it leaves those
 rows out and says so). For them, stop the stack and start it again with `MAKING=open`.
 
@@ -219,7 +220,7 @@ indented lines under the FAIL line, so a hydration error keeps the name of the a
 | `all-screens.mjs` | One steady screenshot of every screen (animations off), for a before and after comparison. | `node scripts/look/all-screens.mjs <dir>` (state `done`) |
 | `compare-shots.mjs` | Compares two folders of pictures pixel by pixel. `--allow <part>,<part>` lets the pairs whose file name contains a part differ (printed as "allowed"). Any other difference exits with 1. | `node scripts/look/compare-shots.mjs <before> <after> [--allow book] [--diff <dir>]` |
 | `book-check.mjs` | The book page in each state: the right buttons, nothing overlaps, the estimate's words stay inside its frame (in the chooser too, with a section chosen, under `--line`), the phone bar and tab bar, state changes under a fixed finger position, and the press guard of the paid buttons. | `node scripts/look/book-check.mjs <label> <bookId> --expect <state>` (see the head of the file for `--choose`, `--arrive`, `--transition`, `--line`, `--slide`, `--guard`) |
-| `pickup-check.mjs` | Picking a volume up on the shelf: one dialog, focus, Tab, Esc and putting it back. | `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>]` (state `cancelled` shows Resume drawing). `--saved[=N]` (state `complete` or `done`): the finished volume's "Read" becomes "Continue from page N" when the reader has a saved place. `--as member` (state `done --with-saves`): the same on a manga saved from the feed, with "Remove from my shelf" as its last action. |
+| `pickup-check.mjs` | Picking a volume up on the shelf: one dialog, focus, Tab, Esc and putting it back. | `node scripts/look/pickup-check.mjs <label> <bookId>[,<bookId>]` (state `cancelled` shows Resume drawing). `--saved[=N]` (state `complete` or `done`): the finished volume's "Read" becomes "Continue from page N" when the reader has a saved place. `--as member` (state `done --with-saves`): the same on a manga saved from the feed, with "Remove from my shelf" as its last action. With `FEATURES.share` on, Share comes before it. |
 | `edge-check.mjs` | Edge cases of the picked-up volume: polls, held keys, double taps, the press guard on Resume drawing. It reseeds the fixture itself. | `node scripts/look/edge-check.mjs` |
 | `upload-check.mjs` | `/upload` in every state: targets, text size, focus, the live regions. Without `--upload` nothing is uploaded. | `node scripts/look/upload-check.mjs [label]` |
 | `reader-check.mjs` | The reader: bars, Sources, the Page and Panels switch, FIN, the phone touch path, and a long manga (60, 22 and 16 pages, made by rewriting GET responses): the page strip shows only when it fits. On somebody else's manga: the menu in the top bar, by key, a report, the menu at FIN, and where the focus goes when the manga is taken away meanwhile. | `node scripts/look/reader-check.mjs <label> <bookId>` |
@@ -395,6 +396,35 @@ on the live site. Run it after every change to the policy, the middleware, `next
   A call to the pair's own address at MiniMax gets through, one to any other address there does not.
 - `ways-out`: the pair's address and the API's socket are allowed. Its `info` line names the ways that stay open to a script that already runs: leaving the
   page, going to an address that answers 204 and fetching one ahead by speculation rules (both show nothing on the page), and WebRTC.
+
+## The shared pages: `share-check.mjs`
+
+Opens `/m/{book}`, `/m/{book}/{page}` and `/s/{link}` of a **production build** and checks what a chat app, a stranger and a log get to see of them. It starts
+the web server itself (3150) and answers for the API itself (8150), so both ports must be free and nothing else is needed. It does not test who may read what:
+that is the API's to say (`backend/tests/test_links.py`, `test_access_matrix.py`), and here the API is a stand-in. Not in `run-set.mjs`, which runs
+against the development server.
+
+```zsh
+cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build
+node scripts/look/share-check.mjs [--only tags,alike,pages,lost,headers,who,secret,off,still,address,menu,shots]
+```
+
+- `tags`, `alike`, `pages`, `lost`, `headers` ask without a browser: the tags stand in the head for each robot, a private manga answers like one that does not
+  exist to the byte, a strange page number is page 1, an API that does not answer gives plain tags within 2 seconds, and what goes with `/s/`. All of them also
+  with the part of the manga in the address (`?part=`), and `alike` with 18 kinds of parts that do not count.
+- `who`, `secret`, `off`, `still`, `address` are in Chrome: what a guest, a member and the maker get to see with each kind of link; a secret link is in no
+  address, header, storage or console line but the API's own header, whichever way a guest or the maker leaves, also from the crash page; it is turned off while
+  it is read, or an answer about it is late or lost; nothing moves when it is decided who is looking; the address follows the page and keeps the part, and Back
+  opens it. `shots` takes the pictures.
+- `menu` is the share menu, in Chrome: who has a Share button; that its code comes with the first hover, focus or press; the link, the four addresses (read, never
+  opened) and the picture, which all name the part on the screen (while that has no first page: the one in the feed), also a slow or missing picture; copying; the line beside Keep private while nobody knows of a link; the secret link that is made and turned off, with answers that are lost, refused or very late; a manga that
+  becomes private or public, and a link that ends, while the menu is open; keys, wheel and finger over the menu; and ten sizes with a long title and doubled text. It follows `FEATURES.share` of the site it stands beside: with it off, it checks that
+  there is no Share button anywhere.
+
+Run `csp-check.mjs` before or after it, not beside it: that one needs a port 8150 where nobody answers.
+
+Run it after every change to these pages, the reader, the middleware, `next.config.ts` or a link in the frame of the site, and after every update of Next: what
+its router tells the server with a request can change.
 
 ## The press check: `press-check.mjs`
 

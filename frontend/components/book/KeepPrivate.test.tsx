@@ -5,7 +5,7 @@ import { MeContext, type MeState } from "@/lib/me";
 import { ACCOUNT, KEEP_PRIVATE } from "@/lib/words";
 import { KeepPrivate, KeepPrivateBody, keepPrivateLine } from "./KeepPrivate";
 
-const render = (visibility: "public" | "private") => renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility, mine: true } }));
+const render = (visibility: "public" | "private") => renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility, mine: true, hasLink: false } }));
 /** The visible line: the one `<p>` under the switch. The invisible copies that hold its place are not part of it. */
 const lineOf = (html: string) => html.match(/<p [^>]*>[\s\S]*?<\/p>/)?.[0] ?? "";
 const unescape = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
@@ -22,7 +22,7 @@ describe("KeepPrivate", () => {
   });
 
   describe("off, and the first page is not drawn: nobody else sees the book yet, and the line says when they will", () => {
-    const undrawn = (over: object = {}) => unescape(renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility: "public", mine: true, undrawn: true, ...over } })));
+    const undrawn = (over: object = {}) => unescape(renderToStaticMarkup(createElement(KeepPrivate, { book: { id: "b1", visibility: "public", mine: true, undrawn: true, hasLink: false, ...over } })));
 
     it("the maker, and the site owner on a member's book, whose handle it is not", () => {
       expect(lineOf(undrawn()).replace(/<[^>]+>/g, "")).toBe("Public once its first page is drawn. Public manga show in the feed with your handle.");
@@ -57,14 +57,14 @@ describe("KeepPrivate", () => {
 
   it("on, for the site owner: only you see it, and the line's place is held by that sentence", () => {
     const me = { status: "ready", user: { role: "owner" } } as unknown as MeState;
-    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true } }))));
+    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true, hasLink: false } }))));
     expect(lineOf(html)).toContain("Private, only you see it. It does not show in the feed.");
     expect(html).not.toContain("site owner can see it");
   });
 
   it("on, for a member: the site owner can see it too", () => {
     const me = { status: "ready", user: { role: "member" } } as unknown as MeState;
-    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true } }))));
+    const html = unescape(renderToStaticMarkup(createElement(MeContext.Provider, { value: me }, createElement(KeepPrivate, { book: { id: "b1", visibility: "private", mine: true, hasLink: false } }))));
     expect(lineOf(html)).toContain("Private, only you and the site owner can see it");
   });
 
@@ -77,7 +77,7 @@ describe("KeepPrivate", () => {
         const html = members("private", me);
         expect(html).not.toMatch(/<input|role="switch"|Keep private/);
         expect(lineOf(html)).toMatch(/<svg[^>]*><rect[^>]*x="5" y="10"/);
-        expect(html.replace(/<[^>]+>/g, "")).toBe("Private, only the person who made it and you can see it. Only they can make it public again.");
+        expect(html.replace(/<[^>]+>/g, "")).toBe("Private, only the person who made it, you and people with a secret link, if there is one, can see it. Only its maker can make it public again.");
         expect(html).toContain('data-keep-private="private"');
       }
     });

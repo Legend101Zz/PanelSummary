@@ -114,11 +114,15 @@ describe("a book that was asked for before its Keep private was saved, and is an
     let come = (_: unknown) => {};
     server.book = new Promise((r) => (come = r));
     keep().onGone(); // looks again, as the page does every 2 s while the PDF is read
-    server.book = book({ mine: true, can_edit: true, visibility: "private", status: "parsing" });
+    let comeAfter = (_: unknown) => {};
+    server.book = new Promise((r) => (comeAfter = r));
     keep().onChanged("private");
     come(book({ mine: true, can_edit: true, visibility: "public", status: "parsed" }));
     await s.settle();
     expect([keep().book.visibility, keep().book.status]).toEqual(["private", "parsed"]);
+    comeAfter(book({ mine: true, can_edit: true, visibility: "private", status: "parsed" }));
+    await s.settle();
+    expect(keep().book.visibility).toBe("private");
     server.book = book({ mine: true, can_edit: true, visibility: "public" });
     keep().onGone();
     await s.settle();

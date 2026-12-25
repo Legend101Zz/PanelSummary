@@ -95,3 +95,14 @@
   .dialog { animation: rise 220ms var(--app-ease); }
   .dialog[data-closing] { animation: sink var(--app-exit) var(--app-ease-back) forwards; }
 }
+
+/* The wide dialog (B4ShareBook, B4ShareReaderPhone): its children bring a head of their own, and what is under the head scrolls. */
+.dialog.wide { padding: 0; overflow: hidden; background: var(--app-card); }
+.wide .body { gap: 0; min-height: 0; }
+.wide .close { right: 14px; top: 11px; }
+@media (min-width: 821px) {
+  .dialog.wide { width: 600px; }
+}
+@media (max-width: 820px) {
+  .wide .close { right: 8px; top: 24px; }
+}

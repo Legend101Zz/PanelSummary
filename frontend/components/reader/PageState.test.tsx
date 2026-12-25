@@ -6,7 +6,7 @@ import { START_NOTE_ID } from "@/components/book/startCheck";
 import { PAID_AGAIN, START_LOADING, START_UNSURE } from "@/lib/words";
 import type { FreeView } from "@/components/book/FreePages";
 import { waysOn } from "@/components/book/goOn";
-import type { KeyHere } from "@/components/relay/RelayProvider";
+import type { KeyHere } from "@/components/relay/relay";
 import type { FreeBlock } from "@/components/book/freeLogic";
 import { PageState, wrongBook } from "./Reader";
 
