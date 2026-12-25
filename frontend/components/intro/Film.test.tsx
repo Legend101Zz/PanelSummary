@@ -36,6 +36,8 @@ class El {
 
 let page: { activeElement: unknown; visibilityState: string; body: { children: El[] }; documentElement: { style: Record<string, string> } };
 let keys: Set<(e: object) => void>;
+/** Who hears a press on the window, before everybody else. */
+let first: Set<(e: object) => void>;
 let reduced: boolean;
 let feed: El;
 let main: El;
@@ -43,12 +45,20 @@ let main: El;
 beforeEach(() => {
   vi.useFakeTimers();
   keys = new Set();
+  first = new Set();
   reduced = false;
   feed = new El("DIV");
   main = new El("MAIN");
   const heard = (type: string, run: (e: object) => void, on: boolean) => void (type === "keydown" && (on ? keys.add(run) : keys.delete(run)));
   const { window, document } = emptyPage({
-    window: { innerWidth: 1455, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, matchMedia: () => ({ matches: reduced, addEventListener: () => undefined, removeEventListener: () => undefined }) },
+    window: {
+      addEventListener: (type: string, run: (e: object) => void, capture?: boolean) => void (type === "click" && capture && first.add(run)),
+      removeEventListener: (_: string, run: (e: object) => void) => void first.delete(run),
+      innerWidth: 1455,
+      setTimeout: globalThis.setTimeout,
+      clearTimeout: globalThis.clearTimeout,
+      matchMedia: () => ({ matches: reduced, addEventListener: () => undefined, removeEventListener: () => undefined }),
+    },
     document: {
       activeElement: null,
       body: { children: [] },
@@ -78,7 +88,7 @@ function play(over: Partial<FilmProps> = {}) {
   const s = stage(Film, { onClose, add: "/upload", example: "/books/b1/read", ...over }, [], () => layer);
   const root = () => s.tree() as unknown as Root;
   const html = () => renderToStaticMarkup(s.tree());
-  const event = (over: object = {}) => ({ timeStamp: performance.now(), defaultPrevented: false, preventDefault: vi.fn(), stopPropagation: vi.fn(), target: layer, ...over });
+  const event = (over: object = {}) => ({ timeStamp: performance.now(), defaultPrevented: false, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), target: layer, ...over });
   return {
     onClose,
     layer,
@@ -95,11 +105,11 @@ function play(over: Partial<FilmProps> = {}) {
       vi.advanceTimersByTime(ms);
       s.draw();
     },
-    /** What the browser does with a press: down through the film first, and up through it again when nobody has stopped it. True: the control was pressed. */
+    /** What the browser does with a press: the window hears it first, and the film when nobody has stopped it. True: the control was pressed. */
     click(target: El = layer): boolean {
       const e = event({ target });
-      root().props.onClickCapture?.(e);
-      const stopped = e.stopPropagation.mock.calls.length > 0;
+      first.forEach((run) => run(e));
+      const stopped = e.stopImmediatePropagation.mock.calls.length > 0;
       if (!stopped) {
         if (target === controls[0]) (s.all(Button)[0].props.onClick as (e: object) => void)(e); // the first one is Skip
         root().props.onClick(e);

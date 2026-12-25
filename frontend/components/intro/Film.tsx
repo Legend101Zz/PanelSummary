@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { focusThePage } from "@/components/account/Modal";
 import { inertTheRest, keepTabInside, lockScroll } from "@/components/account/modalBehind";
 import { Button } from "@/components/ui";
@@ -97,17 +97,22 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
-  /** Since when the finger has been quiet on the last scene: since it came, or since a press that was too early. */
-  const quiet = useRef(0);
+  // Heard on the window, so that a press that is too early ends before the page behind hears it: the feed listens on the document, takes a press on a link for
+  // leaving, and then writes its address no more.
   useLayoutEffect(() => {
-    if (last) quiet.current = performance.now();
+    if (!last) return;
+    /** Since when the finger has been quiet on this scene: since it came, or since a press that was too early. */
+    let quiet = performance.now();
+    const tooEarly = (e: MouseEvent) => {
+      const at = e.target as Element;
+      if (!root.current!.contains(at) || !at.closest("a") || e.timeStamp - quiet >= NOT_YET_MS) return;
+      quiet = e.timeStamp;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("click", tooEarly, true);
+    return () => window.removeEventListener("click", tooEarly, true);
   }, [last]);
-  const tooEarly = (e: MouseEvent) => {
-    if (!(e.target as Element).closest("a") || e.timeStamp - quiet.current >= NOT_YET_MS) return;
-    quiet.current = e.timeStamp;
-    e.preventDefault();
-    e.stopPropagation();
-  };
 
   const playOf = (i: number): Play => (i < scene ? "done" : i === scene ? "now" : "none");
   return (
@@ -124,7 +129,6 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
       data-scene={scene + 1}
       data-paused={paused ? "" : undefined}
       style={{ "--time": `${last ? LAST_MS : DURATIONS[scene]}ms` } as CSSProperties}
-      onClickCapture={tooEarly}
       onClick={(e) => !(e.target as Element).closest("a, button") && next()}
       onKeyDown={keepTabInside}
     >
