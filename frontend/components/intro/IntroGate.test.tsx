@@ -249,12 +249,39 @@ describe("the film over the feed", () => {
   it("the cover is a dialog for the keys of the feed, and the page behind it is out of reach as long as it stands", async () => {
     const g = (await pageLoad())(GUEST);
     expect(elementsWith(g.tree(), "data-account-modal")).toHaveLength(0); // it is a part of its own
-    const Cover = (g.tree() as ReactElement).type as () => ReactElement;
-    const c = stage(Cover, {}, [], () => new El());
+    const { type: Cover, props } = g.tree() as ReactElement<{ inView: boolean }, (props: { inView: boolean }) => ReactElement>;
+    const c = stage(Cover, props, [], () => new El());
     expect(elementsWith(c.tree(), "data-account-modal")).toHaveLength(1);
     expect(feed.hasAttribute("inert")).toBe(true);
     c.leave();
     expect(feed.hasAttribute("inert")).toBe(false);
+  });
+
+  it("the cover tells a screen reader, politely, that something is loading: not for an answer that comes at once, and only when somebody looks", async () => {
+    page.visibilityState = "hidden";
+    const g = (await pageLoad())(ASKING);
+    const { type: Cover, props } = g.tree() as ReactElement<{ inView: boolean }, (props: { inView: boolean }) => ReactElement>;
+    timers.clear();
+    const c = stage(Cover, props, [], () => new El());
+    /** What the region says: it is there from the start, for a region that comes with its words is not read. */
+    const says = () => {
+      const region = elementsWith(c.tree(), "role");
+      expect(region.map((r) => [r.props.role, r.props.className])).toEqual([["status", "sr-only"]]);
+      return region[0].props.children;
+    };
+    expect([says(), timers.size]).toEqual([null, 0]);
+    page.visibilityState = "visible";
+    does("visibilitychange");
+    g.draw();
+    c.again((g.tree() as ReactElement<{ inView: boolean }>).props);
+    expect(says()).toBeNull();
+    const [id, wait] = [...timers].find(([, t]) => t.ms !== 4000)!;
+    expect(wait.ms).toBeLessThanOrEqual(500);
+    timers.delete(id);
+    wait.run();
+    c.draw();
+    expect(says()).toBe("Loading.");
+    c.leave();
   });
 
   it("when it does not come in time, or not at all, the cover goes, no note is written, and it is not tried again on this page load", async () => {

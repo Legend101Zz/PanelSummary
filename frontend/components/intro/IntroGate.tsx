@@ -7,6 +7,7 @@ import { inertTheRest } from "@/components/account/modalBehind";
 import { makeSlot } from "@/components/shell/nav";
 import { introSeen, keepIntroSeen, playsFor, playsHere } from "@/lib/intro";
 import { useMe } from "@/lib/me";
+import { INTRO } from "@/lib/words";
 import { LIMIT_MS, loadIntro, type Intro } from "./introFile";
 import styles from "./cover.module.css";
 
@@ -19,11 +20,30 @@ const loadedWith = (): string => performance.getEntriesByType("navigation")[0]?.
 /** Whether somebody pressed something on the server's picture of the feed before this script ran. On a page that was loaded elsewhere it was the way here. */
 const usedBefore = (loaded: string): boolean => new URL(loaded).pathname === "/feed" && navigator.userActivation?.hasBeenActive === true;
 
-/** The film's paper over the feed until the film is here. For the keys of the feed it is a dialog, and nothing behind it can be reached. */
-function Cover() {
+/** A wait that is shorter than this is not spoken of. */
+const SAY_MS = 400;
+
+/**
+ * The film's paper over the feed until the film is here. For the keys of the feed it is a dialog, and nothing behind it can be reached: so it says to a screen
+ * reader that something is loading, once somebody looks at the tab (`inView`).
+ */
+function Cover({ inView }: { inView: boolean }) {
   const root = useRef<HTMLDivElement>(null);
+  const [says, setSays] = useState(false);
   useLayoutEffect(() => inertTheRest(root.current!), []);
-  return createPortal(<div ref={root} className={styles.cover} data-account-modal="" />, document.body);
+  useEffect(() => {
+    if (!inView) return;
+    const timer = window.setTimeout(() => setSays(true), SAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [inView]);
+  return createPortal(
+    <div ref={root} className={styles.cover} data-account-modal="">
+      <p role="status" className="sr-only">
+        {says ? INTRO.loading : null}
+      </p>
+    </div>,
+    document.body,
+  );
 }
 
 /**
@@ -131,6 +151,6 @@ export function IntroGate() {
   }, []);
 
   if (now === "feed") return null;
-  if (now === "cover") return <Cover />;
+  if (now === "cover") return <Cover inView={inView} />;
   return createPortal(<now.Film onClose={() => setNow("feed")} add={makeSlot(me) === "shown" ? "/upload" : null} example={example} />, document.body);
 }

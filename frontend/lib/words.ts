@@ -1262,6 +1262,8 @@ export const INTRO = {
   close: "Close",
   /** For a screen reader, when the last scene comes: `ways` are the names of its buttons. */
   over: (ways: string[]) => `The film is over. You can choose: ${ways.join(", ")}.`,
+  /** For a screen reader, while the paper lies over the feed and it is not known yet whether the film comes. */
+  loading: "Loading.",
   again: "Watch the intro",
   notLoaded: "The intro could not be loaded. Try again.",
 } as const;

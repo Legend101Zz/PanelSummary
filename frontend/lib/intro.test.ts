@@ -94,6 +94,7 @@ describe("the words of the film", () => {
       example: "Read the example first",
       skip: "Skip",
       close: "Close",
+      loading: "Loading.",
       again: "Watch the intro",
       notLoaded: "The intro could not be loaded. Try again.",
     });
