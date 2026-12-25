@@ -85,7 +85,8 @@ export function Film({ onClose, returnFocusTo = null, add, example }: FilmProps)
 
   const press = useRef({ next, end });
   press.current = { next, end };
-  useEffect(() => {
+  // before the first paint: whoever sees the film can press Escape
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
       if (root.current!.hasAttribute("inert")) return; // another dialog lies over the film: the key is for that one
