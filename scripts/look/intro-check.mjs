@@ -313,7 +313,8 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
       }
       return (await tab.now()) === n;
     },
-    go: (path, options) => page.goto(WEB + path, options),
+    /** To another address. (The feed writes its manga into its own address, and in WebKit that can stop what Playwright has just begun: then once more.) */
+    go: (path, options) => page.goto(WEB + path, options).catch((e) => (/interrupted by another navigation/.test(e) ? page.goto(WEB + path, options) : Promise.reject(e))),
     another: async () => listen(await ctx.newPage()),
     /** Ends the visit, with what holds for every one of them. Only what is wrong is said, for there are many visits. */
     end: async (tag) => {
