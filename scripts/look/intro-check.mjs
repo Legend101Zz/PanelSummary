@@ -3,7 +3,7 @@
 //   node scripts/look/intro-check.mjs [--browser chrome|webkit] [--only <part>,<part>] [--out <dir>] [--built]
 //
 // Every answer of the API is made here (with the real page art of backend/samples), so it needs only the web server. One part, `stack`, asks the fixture
-// stack itself: started as README.md in this folder says, and seeded once with the state `done`. It measures time: run it alone.
+// stack itself: started as README.md in this folder says, with MAKING=open, and seeded once with the state `done`. It measures time: run it alone.
 // `--built` is for a PRODUCTION build, where the bytes and the policy of the site are the true ones. It leaves `stack` out and has `wire` instead:
 //   cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build && npx next start -p 3150
 //   node scripts/look/intro-check.mjs --built
@@ -13,15 +13,16 @@
 //
 //   play      by itself, on a desktop and on a phone: the paper, then the five scenes, 3, 4, 6 and 4 s long, 17 to 19 s in all, and the last one stays; the
 //             words; something moves in every scene; the note is there with the first scene; Close leads to the feed, which goes on
-//   gate      who gets it, and where: every rule of lib/intro.ts and IntroGate.tsx in a browser, also reload, Back, a second tab and a sign-in elsewhere
+//   gate      who gets it, and where: every rule of lib/intro.ts and IntroGate.tsx in a browser, also reload, Back, a second tab and a sign-in elsewhere;
+//             the marks of other sites on the address; and nobody while making or sign-up is closed
 //   press     one press is one scene: a tap in the first 300 ms, ten taps in a second (on the place where a button comes), a held key, a press that began on
-//             the paper; Skip, Escape and the wheel; the two ways on, with no feed in between
+//             the paper; Skip, Escape and the wheel; the two ways on, with no feed in between; two quick taps on Skip
 //   clock     a tab in the background for a minute in scene 3: nothing goes on, and the rest of the scene comes afterwards; a tab that opens in the background
 //   late      files and answers that come late or not at all: the feed after 4 s, no half film, no note, and the next visit tries again
 //   keys      with the keyboard alone: focus goes in, stays in, can be seen, and is not lost afterwards
-//   still     reduced motion: nothing moves and nothing goes on by itself
-//   fit       six windows, light and dark, all scenes: no text cut, covered or over another one, contrast, targets, sizes; and doubled text
-//   settings  "Watch the intro": again and again, for everybody; a film that does not come, and the next try
+//   still     reduced motion: nothing moves and nothing goes on by itself; "Next" by keys and by touch, and what a screen reader hears of it
+//   fit       six windows, light and dark, all scenes: no text cut, covered or over another one, contrast, targets, sizes; doubled text; and a very low window
+//   settings  "Watch the intro": again and again, for whoever can make a manga or could after signing in; a film that does not come, and the next try
 //   stack     over the feed of the real server
 //   wire      (--built) what a first visitor loads for it: at most 170 kB, and nothing of it for anybody else
 //   strip     (only when it is asked for: no check) pictures of the film while it moves
@@ -118,7 +119,7 @@ function answer(path, server) {
 /**
  * What the page looks like to a person, frame by frame, in `window.__log`: a new line whenever one of its words changes. `see` is the scene that is on, "paper"
  * (the cover) or "page" (the feed, or any other page of the site); `half`: what a film lacks, its style (of which the touch-action is a part, that nothing
- * else on the site gives it), its lettering or a picture. `__bare` is true when a film came into the page without its style: that is asked before any frame.
+ * else on the site gives it), its lettering or a picture. `__unstyled` is true when a film came into the page without its style: that is asked before any frame.
  * A tab of a browser that is steered can't be put in the background, so a tab that nobody looks at is played: `__look(false)`.
  * And whoever steers a browser counts as somebody who has pressed something, each time the page is asked something. `honest`: leave the browser's own word.
  */
@@ -129,19 +130,6 @@ function watch({ honest, unseen, key }) {
   let pressed = false;
   for (const kind of ["pointerdown", "keydown"]) hear(kind, (e) => void (pressed ||= e.isTrusted));
   for (const kind of ["click", "keydown"]) hear(kind, (e) => void window.__presses.push({ kind, at: performance.now(), key: e.key, repeat: !!e.repeat, trusted: e.isTrusted }));
-  // The steered WebKit stamps a press of the mouse by a clock that has nothing to do with the page's (Playwright 1.55; a tap and a key are right). The film
-  // reads that stamp, so here a press gets the one that a person's press has.
-  const stamp = Object.getOwnPropertyDescriptor(Event.prototype, "timeStamp").get;
-  let wrong = null;
-  Object.defineProperty(Event.prototype, "timeStamp", {
-    configurable: true,
-    get() {
-      const said = stamp.call(this);
-      if (said < performance.now() + 60_000) return said;
-      wrong ??= said - performance.now();
-      return said - wrong;
-    },
-  });
   if (!honest) Object.defineProperty(Navigator.prototype, "userActivation", { configurable: true, get: () => ({ hasBeenActive: pressed, isActive: pressed }) });
   let looked = !unseen;
   Object.defineProperty(Document.prototype, "visibilityState", { configurable: true, get: () => (looked ? "visible" : "hidden") });
@@ -159,11 +147,11 @@ function watch({ honest, unseen, key }) {
   } catch {}
   // each scene as it comes, also one that is gone again before the next frame
   window.__scenes = [];
-  window.__bare = null;
-  const bare = (film) => getComputedStyle(film).touchAction !== "manipulation";
+  window.__unstyled = null;
+  const unstyled = (film) => getComputedStyle(film).touchAction !== "manipulation";
   new MutationObserver(() => {
     const film = document.querySelector("[role=dialog][data-scene]");
-    if (film) window.__bare ||= bare(film);
+    if (film) window.__unstyled ||= unstyled(film);
     const scene = Number(film?.dataset.scene);
     if (scene && scene !== window.__scenes.at(-1)) window.__scenes.push(scene);
   }).observe(document, { subtree: true, childList: true, attributeFilter: ["data-scene"] });
@@ -183,8 +171,9 @@ function watch({ honest, unseen, key }) {
       see: film ? Number(film.dataset.scene) : paper ? "paper" : "page",
       half: film
         ? [
-            bare(film) && "style",
-            !document.fonts.check('900 1em "Zen Kaku Gothic New"') && "lettering",
+            unstyled(film) && "style",
+            // (document.fonts.check says yes to a face that nobody has declared)
+            ![...document.fonts].some((f) => f.weight === "900" && /^["']?Zen Kaku Gothic New["']?$/.test(f.family) && f.status === "loaded") && "lettering",
             ![...film.querySelectorAll("img")].every((i) => i.complete && i.naturalWidth > 0) && "a picture",
           ]
             .filter(Boolean)
@@ -206,8 +195,8 @@ function watch({ honest, unseen, key }) {
 const browser = WEBKIT ? await createRequire(new URL("../../package.json", import.meta.url))("playwright-core").webkit.launch({ headless: true }) : await launchChrome();
 /** Every file of the site that only the film needs, found once before the parts (below). A development server gives a file another `?v=` with each page. */
 const film = { files: new Set(), pictures: [], scripts: [], styles: [], fonts: [] };
-const bare = (url) => url.split("?")[0];
-const isOneOf = (files) => (url) => files.includes(bare(url));
+const withoutQuery = (url) => url.split("?")[0];
+const isOneOf = (files) => (url) => files.includes(withoutQuery(url));
 
 /**
  * A browser that has never been here opens `path`. `server` is read at every request, so a case can change it: `me` and `samples` (their answers), `wait`
@@ -242,6 +231,17 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
         return new Response(JSON.stringify(body ?? { detail: "Not here." }), { status: body === null ? 404 : 200, headers: { "content-type": "application/json" } });
       };
       navigator.sendBeacon = () => false;
+      const { open } = XMLHttpRequest.prototype;
+      XMLHttpRequest.prototype.open = function (method, ...rest) {
+        if (!["GET", "HEAD", "OPTIONS"].includes(String(method).toUpperCase())) throw new TypeError("The check lets nothing write.");
+        return open.call(this, method, ...rest);
+      };
+      const posts = (form, button) => (button?.getAttribute("formmethod") ?? form.method).toLowerCase() === "post";
+      window.addEventListener("submit", (e) => posts(e.target, e.submitter) && e.preventDefault(), true);
+      const { submit } = HTMLFormElement.prototype;
+      HTMLFormElement.prototype.submit = function () {
+        if (!posts(this)) submit.call(this);
+      };
     }, new URL(API).origin);
   } else await ctx.route("**/*", (route) => (writes(route.request()) ? route.abort() : route.fallback()));
   const cors = { "access-control-allow-origin": WEB, "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type, x-share-link" };
@@ -290,9 +290,10 @@ async function visit({ size = WIDE, theme = "light", reduced = false, path = "/f
     scenes: () => page.evaluate(() => window.__scenes),
     /** What is wrong with the film's style so far: a CSS file that was asked for after `from` (ms, by the page's clock), or a film that was there without it. */
     styleTrouble: async (from) => {
-      const { origin, bare } = await page.evaluate(() => ({ origin: performance.timeOrigin, bare: window.__bare }));
+      if (!Number.isFinite(from)) return "the moment from which to look never came";
+      const { origin, unstyled } = await page.evaluate(() => ({ origin: performance.timeOrigin, unstyled: window.__unstyled }));
       const sheets = seenHere.sheets.filter((s) => s.at > origin + from).map((s) => s.url.split("/").pop());
-      return [sheets.length && `asked for ${sheets.join(", ")}`, bare && "a film came into the page without its style"].filter(Boolean).join("; ");
+      return [sheets.length && `asked for ${sheets.join(", ")}`, unstyled && "a film came into the page without its style"].filter(Boolean).join("; ");
     },
     note: () => page.evaluate((key) => localStorage.getItem(key), INTRO_NOTE[0]),
     now: () => page.evaluate(() => window.__log.at(-1).see),
@@ -334,7 +335,7 @@ const clean = [];
 let visits = 0;
 
 /** What a visit loaded of the film. Not its lettering: other pages of the site have words in that face too. */
-const filmFilesOf = (tab) => tab.seen.requests.filter((u) => film.files.has(bare(u)) && !isOneOf(film.fonts)(u));
+const filmFilesOf = (tab) => tab.seen.requests.filter((u) => film.files.has(withoutQuery(u)) && !isOneOf(film.fonts)(u));
 /** When each scene came, by the clock of the page. */
 const cameAt = (log, what) => log.find((l) => l.see === what)?.t;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -369,8 +370,8 @@ if (BUILT && /'unsafe-eval'/.test(served.headers.get("content-security-policy") 
   const seen = await visit({ seen: true });
   await seen.page.locator("[data-slot] svg").first().waitFor();
   await sleep(2000);
-  const plain = new Set(seen.seen.requests.map(bare));
-  for (const url of new Set(first.seen.requests.map(bare))) {
+  const plain = new Set(seen.seen.requests.map(withoutQuery));
+  for (const url of new Set(first.seen.requests.map(withoutQuery))) {
     const { origin, pathname } = new URL(url);
     if (origin !== WEB || !/^\/(_next\/static|fonts)\//.test(pathname) || plain.has(url)) continue;
     film.files.add(url);
@@ -518,13 +519,12 @@ await part("gate", async () => {
   {
     // left in the middle by the bar of the browser, and Back: it has been shown
     const tab = await visit();
-    await tab.sees(1);
-    await tab.jump(2);
+    const shown = (await tab.sees(1)) && (await tab.jump(2));
     await tab.go("/privacy");
     await tab.page.goBack();
     await sleep(2500);
     const now = await tab.now();
-    check(now === "page" || now === 2, `gate: left in scene 2 and back: no second film from the start (${now === 2 ? "the browser kept the page as it was" : "the feed"})`);
+    check(shown && (now === "page" || now === 2), `gate: left in scene 2 and back: no second film from the start (${!shown ? "there was no first one" : now === 2 ? "the browser kept the page as it was" : `now: ${now}`})`);
     await tab.end("gate: left in the middle");
   }
   for (const from of ["/privacy", "/settings"]) {
@@ -535,6 +535,28 @@ await part("gate", async () => {
     await tab.page.locator('a[href="/feed"]:visible, a[href="/"]:visible').first().click();
     check(await tab.sees(1, 15_000), `gate: from ${from} by the site's own link to the feed: there it comes`);
     await tab.end(`gate: from ${from}`);
+  }
+  // from another site, with its marks on the address: they say where somebody comes from, and nothing about what they want to see
+  for (const path of ["/feed?utm_source=x&utm_medium=social&utm_campaign=a%20b", "/feed?fbclid=IwAR0x", "/?utm_source=x", "/?ref=x&igsh=1%3D%3D"]) {
+    const tab = await visit({ path });
+    const came = await tab.sees(1, 9000);
+    check(came && new URL(tab.page.url()).pathname === "/feed", `gate: ${path}: it comes too`);
+    await tab.end(`gate: ${path}`);
+  }
+  await noFilm("a manga that was sent on in such an app", { path: `/feed?book=${BOOK}&fbclid=IwAR0x` });
+  await noFilm("a sign-in that did not work, with such a mark", { path: "/feed?utm_source=x&signin=failed" });
+  // while the site does not let a visitor make a manga: the film ends with "Add a PDF"
+  for (const [tag, me] of [["making is closed", { ...GUEST, making: "owner" }], ["making is open and signing up is closed", { ...GUEST, signup: "owner" }]]) {
+    const tab = await noFilm(tag, { server: { me, wait: { "/auth/me": 700 } }, paper: true, keep: true });
+    const { t } = (await tab.log()).findLast((l, i, all) => l.see === "page" && all[i - 1]?.see === "paper") ?? { t: NaN };
+    const paper = t - cameAt(await tab.log(), "paper");
+    check(paper < 1700, `gate: ${tag}: our server says so after 0.7 s, and the paper goes (${Math.round(paper)} ms after it came)`);
+    checkAll(await liveChecks(tab.page, `gate: ${tag}`));
+    tab.server.me = GUEST;
+    tab.server.wait = {};
+    await tab.go("/feed");
+    check(await tab.sees(1, 9000), `gate: ${tag}, and then the site opens: the same browser gets it`);
+    await tab.end(`gate: ${tag}`);
   }
   // where it does not
   await noFilm("a link to a manga in the feed", { path: `/feed?book=${BOOK}` });
@@ -599,6 +621,8 @@ await part("gate", async () => {
 });
 
 // ---------------------------------------------------------------------------- press
+/** When this page got a click, by its own clock. */
+const clicksOf = (tab) => tab.page.evaluate(() => window.__presses.filter((p) => p.kind === "click").map((p) => p.at));
 /** The middle of a button of the last scene, in a window of this size. */
 async function placeOf(size, name) {
   const tab = await visit({ size, reduced: true });
@@ -621,8 +645,7 @@ await part("press", async () => {
       await tab.page.waitForFunction(() => window.__log.at(-1).see === 1, null, { polling: "raf" });
       await tab.press(200, 300);
       await sleep(700);
-      const [log, presses] = [await tab.log(), await tab.page.evaluate(() => window.__presses.filter((p) => p.kind === "click"))];
-      const after = presses[0]?.at - cameAt(log, 1);
+      const after = (await clicksOf(tab))[0] - cameAt(await tab.log(), 1);
       early = { inTime: after < 300, after, scenes: await tab.scenes() };
       await tab.end(`${at}, an early tap`);
     }
@@ -639,7 +662,7 @@ await part("press", async () => {
         await sleep(Math.max(0, 95 - (Date.now() - from)));
       }
       await sleep(1200);
-      const presses = await tab.page.evaluate(() => window.__presses.filter((p) => p.kind === "click").map((p) => p.at));
+      const presses = await clicksOf(tab);
       const gaps = presses.slice(1).map((t, i) => t - presses[i]);
       ten = { inTime: presses.length === 10 && Math.max(...gaps) < 330, all: presses.at(-1) - presses[0], count: presses.length, scenes: await tab.scenes(), stays: new URL(tab.page.url()).pathname === address && (await tab.now()) === 5 };
       if (ten.inTime) {
@@ -656,24 +679,78 @@ await part("press", async () => {
 
     // the ways on, after a press that was too early
     for (const [name, to] of [["Add a PDF", "/upload"], ["Read the example first", EXAMPLE]]) {
-      const tab = await visit({ size });
-      await tab.sees(1);
-      await tab.jump(4);
-      await tab.page.keyboard.press("ArrowRight");
-      const link = tab.page.getByRole("link", { name });
-      const box = await link.boundingBox();
-      await tab.press(box.x + box.width / 2, box.y + box.height / 2);
-      await sleep(900);
+      const [x, y] = await placeOf(size, name);
+      let tab, after;
+      for (let i = 0; i < 5; i++) {
+        tab = await visit({ size });
+        await tab.sees(1);
+        await tab.jump(4);
+        await tab.page.keyboard.press("ArrowRight");
+        await tab.page.waitForFunction(() => window.__scenes.at(-1) === 5, null, { polling: "raf" });
+        await tab.press(x, y);
+        await sleep(900);
+        after = (await clicksOf(tab)).at(-1) - cameAt(await tab.log(), 5);
+        if (after < 390) break;
+        await tab.end(`${at}, ${name}, a press that this computer sent too late`);
+        tab = null;
+      }
+      if (!tab) {
+        check(false, `${at}: this computer never sent a press on "${name}" in time (${Math.round(after)} ms)`);
+        continue;
+      }
       const still = await tab.now();
+      const there = new URL(tab.page.url()).pathname;
+      check(still === 5 && there === "/feed", `${at}: "${name}" is pressed ${Math.round(after)} ms after it came, and that does nothing: scene ${still}, ${there}`);
+      const link = tab.page.getByRole("link", { name });
       const now = await link.boundingBox();
       await tab.press(now.x + now.width / 2, now.y + now.height / 2);
       await tab.page.waitForURL((url) => url.pathname + url.search === to, { timeout: 20_000 }).catch(() => {});
       const log = await tab.log();
       const lastOfFilm = log.findLastIndex((l) => l.see === 5);
       const between = log.slice(lastOfFilm + 1).filter((l) => l.see === "page" && l.at.startsWith("/feed"));
-      check(log.at(-1).at === to || new URL(tab.page.url()).pathname + new URL(tab.page.url()).search === to, `${at}: "${name}" leads to ${to.split("?")[0].replace(BOOK, "<the example>")}${still === 5 ? "" : " (the early press was taken)"}`);
+      check(log.at(-1).at === to || new URL(tab.page.url()).pathname + new URL(tab.page.url()).search === to, `${at}: "${name}" leads to ${to.split("?")[0].replace(BOOK, "<the example>")}`);
       check(!between.length, `${at}: and the feed is not to be seen in between`);
       await tab.end(`${at}, ${name}`);
+    }
+  }
+
+  // Two quick taps on the way out. What stands under it on the feed is "Sign in": the second one must not press that, and a third one, later, does.
+  for (const size of [PHONE, [320, 568], [768, 1024], WIDE]) {
+    for (const [name, scene] of [["Skip", 2], ["Close", 5]]) {
+      for (const pause of [100, 250]) {
+        const at = `press, ${nameOf(size)}: two taps on ${name}, ${pause} ms`;
+        let [tab, gap, x, y] = [null];
+        for (let i = 0; i < 5; i++) {
+          tab = await visit({ size });
+          await tab.sees(1);
+          await tab.jump(scene);
+          await sleep(500);
+          const box = await tab.page.getByRole("button", { name, exact: true }).boundingBox();
+          [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+          await tab.press(x, y);
+          await sleep(pause);
+          await tab.press(x, y);
+          await sleep(700);
+          const clicks = await clicksOf(tab);
+          gap = clicks.at(-1) - clicks.at(-2);
+          if (clicks.length > 1 && gap < 390) break;
+          await tab.end(`${at}, too late`);
+          tab = null;
+        }
+        if (!tab) {
+          check(false, `${at}: this computer never sent the second one in time (${Math.round(gap)} ms)`);
+          continue;
+        }
+        const there = () => tab.page.evaluate(() => ({ dialogs: document.querySelectorAll("[role=dialog]").length, at: location.pathname, focus: document.activeElement?.closest("a, button")?.textContent ?? null }));
+        const after = await there();
+        check((await tab.now()) === "page" && after.dialogs === 0 && after.at === "/feed" && after.focus === null, `${at}: the film ends, and the second one, ${Math.round(gap)} ms later, reaches nothing (${JSON.stringify(after)})`);
+        if (size === PHONE && name === "Skip" && pause === 100) {
+          await tab.press(x, y);
+          const opens = await tab.page.locator("[role=dialog]:not([data-scene])").waitFor({ timeout: 4000 }).then(() => true, () => false);
+          check(opens, `${at}: and there is something to reach: a third one, a second later, opens the sign-in`);
+        }
+        await tab.end(at);
+      }
     }
   }
 
@@ -709,7 +786,7 @@ await part("press", async () => {
     const now = await tab.now();
     const scenes = await tab.scenes();
     const after = await tab.page.evaluate(() => document.querySelector("[data-slot]")?.getBoundingClientRect().top);
-    check(now === wanted && same(scenes, [1, 2]) && before === after, `press: ${name} in scene 2: ${wanted === "page" ? "the film ends at once" : "nothing happens, also not to the feed behind it"} (${now})`);
+    check(now === wanted && same(scenes, [1, 2]) && Number.isFinite(before) && before === after, `press: ${name} in scene 2: ${wanted === "page" ? "the film ends at once" : "nothing happens, also not to the feed behind it"} (${now})`);
     if (name === "Escape") {
       await sleep(6000);
       check((await tab.now()) === "page", "press: and it does not come back");
@@ -835,10 +912,10 @@ await part("late", async () => {
     await tab.go("/feed", { waitUntil: "load" });
     own = false;
     const comes = await tab.sees(1, 9000);
-    await tab.jump(5);
+    const ended = await tab.jump(5);
     const [log, trouble] = [await tab.log(), await tab.styleTrouble(cameAt(await tab.log(), "paper"))];
-    const bare = log.some((l) => /style/.test(l.half));
-    check(comes && !trouble && !bare, `late: its style is late or lost: it can't be, for no CSS file is asked for once the paper is up, and the film has it from its first draw to its last scene${trouble || bare || !comes ? ` (${trouble || (comes ? "a scene without it" : "no film")})` : ""}`);
+    const lacking = log.some((l) => /style/.test(l.half));
+    check(comes && ended && !trouble && !lacking, `late: its style is late or lost: it can't be, for no CSS file is asked for once the paper is up, and the film has it from its first draw to its last scene${trouble || lacking || !comes || !ended ? ` (${trouble || (!comes ? "no film" : ended ? "a scene without it" : "scene 5 was not reached")})` : ""}`);
     await tab.end("late: its style");
   }
   {
@@ -872,12 +949,13 @@ await part("late", async () => {
   {
     // the lettering: a face that is lost, or late, is no reason for no film
     for (const [how, wait] of [["lost", "lost"], ["late", 12_000]]) {
-      const tab = await visit({ server: { file: (url) => (/\/fonts\/.*900/.test(url) ? wait : 0) } });
+      let held = 0;
+      const tab = await visit({ server: { file: (url) => (isOneOf(film.fonts)(url) ? (held++, wait) : 0) } });
       const comes = await tab.sees(1, 9000);
       const log = await tab.log();
       const waited = cameAt(log, 1) - cameAt(log, "paper");
       // 1.5 s is the most for a face, and what else the film needs is here by then. (Without that limit WebKit had no film in 1 of 15 visits with a lost face.)
-      check(comes && waited < 3000, `late: a face of the lettering is ${how}: the film comes in another one${comes ? `, after ${seconds(waited)} s` : " (it did not come)"}`);
+      check(comes && held > 0 && log.some((l) => /lettering/.test(l.half)) && waited < 3000, `late: a face of the lettering is ${how}: the film comes in another one${comes ? `, after ${seconds(waited)} s` : " (it did not come)"} (asked for ${held} times)`);
       await tab.end(`late: a ${how} face`);
     }
   }
@@ -901,14 +979,6 @@ await part("late", async () => {
     check(same(first, ["Add a PDF"]) && same(await ways(), first), `late: the example is known only when the last scene stands: its buttons stay as they came (${(await ways()).join(", ")})`);
     await tab.end("late: an example that comes later");
   }
-  {
-    const tab = await visit({ server: { me: { ...GUEST, making: "owner" }, samples: [] } });
-    await tab.sees(1, 9000);
-    await tab.jump(5);
-    const out = await tab.page.evaluate(() => [...document.querySelectorAll("[data-scene] a, [data-scene] button")].map((b) => b.textContent).join() + " | " + document.querySelector("[data-scene] > [role=status]").textContent);
-    check(out === "Close | The film is over. You can choose: Close.", `late: a site where a visitor can make none, without the example: only Close, and that is what is said (${out})`);
-    await tab.end("late: no way on");
-  }
 });
 
 // ---------------------------------------------------------------------------- keys
@@ -920,23 +990,26 @@ const focusNow = (page) =>
     return { text: el.matches("a, button") ? el.textContent : el.matches("[data-scene]") ? "the film" : el.tagName, ring: cs.outlineStyle !== "none" ? parseFloat(cs.outlineWidth) : 0, colour: cs.outlineColor };
   });
 await part("keys", async () => {
+  // Safari goes to buttons and links only with the Option key, unless its person has asked for all of them
+  const step = WEBKIT ? "Alt+Tab" : "Tab";
   for (const size of [WIDE, PHONE]) {
     const at = `keys, ${nameOf(size)}`;
     const tab = await visit({ size, reduced: true });
     const { page } = tab;
     await tab.sees(1);
     check((await focusNow(page)).text === "the film", `${at}: the focus is on the film when it comes`);
-    await page.keyboard.press("Tab");
     for (const n of [1, 4]) {
-      await tab.jump(n);
-      const { text, ring, colour } = await focusNow(page);
-      check(text === "Skip" && ring >= 2, `${at}: Tab leads to Skip, and in scene ${n} that can be seen (a ring of ${ring} px, ${colour})`);
-      await page.screenshot({ path: picture(`focus-scene-${n}-${nameOf(size)}`) });
+      const there = await tab.jump(n);
+      await page.evaluate(() => document.querySelector("[data-scene]").focus());
+      for (const name of ["Next", "Skip"]) {
+        await page.keyboard.press(step);
+        const { text, ring, colour } = await focusNow(page);
+        check(there && text === name && ring >= 2, `${at}: Tab leads to ${name}, and in scene ${n} that can be seen (${text}, a ring of ${ring} px, ${colour})`);
+        await page.screenshot({ path: picture(`focus-${name.toLowerCase()}-scene-${n}-${nameOf(size)}`) });
+      }
     }
-    checkAll(await focusInChecks(page, at));
-    await tab.jump(5);
-    // Safari goes to links only with the Option key, unless its person has asked for all of them
-    const step = WEBKIT ? "Alt+Tab" : "Tab";
+    checkAll(await focusInChecks(page, at, { tab: step }));
+    check(await tab.jump(5), `${at}: the arrow leads to the last scene`);
     const stops = [];
     for (let i = 0; i < 3; i++) {
       await page.keyboard.press(step);
@@ -955,10 +1028,10 @@ await part("keys", async () => {
   await tab.page.keyboard.press("Escape");
   await tab.comesTo("page");
   await sleep(200);
-  const where = await tab.page.evaluate(() => ({ tag: document.activeElement?.tagName, inPage: !!document.activeElement?.closest("main, body > div, a") }));
+  const where = await tab.page.evaluate(() => ({ tag: document.activeElement?.tagName, inPage: !!document.activeElement?.closest("main") }));
   await tab.page.keyboard.press("Tab");
   const next = await focusNow(tab.page);
-  check(where.tag !== undefined && next.text !== "BODY", `keys: after Escape the focus is in the page (${where.tag}), and Tab goes on from there (${next.text.slice(0, 40)})`);
+  check(where.inPage && !["BODY", "HTML"].includes(next.text), `keys: after Escape the focus is in the page (${where.tag}), and Tab goes on from there (${next.text.slice(0, 40)})`);
   await tab.end("keys: after Escape");
 });
 
@@ -985,6 +1058,53 @@ await part("still", async () => {
   await sleep(600);
   check((await tab.now()) === 5, "still: a tap beside the buttons of the last scene does nothing");
   await tab.end("still");
+
+  // "Next", for nothing else on the screen says how the film goes on. A screen reader hears the new scene, once.
+  const OVER = "The film is over. You can choose: Add a PDF, Read the example first, Close.";
+  for (const [how, size] of [["Enter", WIDE], ["Space", PHONE], ["taps", PHONE], ["clicks", WIDE]]) {
+    const at = `still: "Next" with ${how}, ${nameOf(size)}`;
+    const keys = how === "Enter" || how === "Space";
+    const tab = await visit({ size, reduced: true });
+    const { page } = tab;
+    await tab.sees(1);
+    const button = page.getByRole("button", { name: "Next", exact: true });
+    if (keys) await page.keyboard.press("Tab");
+    const box = await button.boundingBox();
+    const act = () => (keys ? page.keyboard.press(how === "Space" ? " " : how) : tab.press(box.x + box.width / 2, box.y + box.height / 2));
+    const [said, seen] = [[], []];
+    await page.evaluate(() => {
+      const status = document.querySelector("[data-scene] > [role=status]");
+      window.__said = [status.textContent];
+      new MutationObserver(() => status.textContent !== window.__said.at(-1) && window.__said.push(status.textContent)).observe(status, { childList: true, characterData: true, subtree: true });
+    });
+    for (let n = 2; n <= 5; n++) {
+      await act();
+      await sleep(250);
+      seen.push(await tab.now());
+    }
+    said.push(...(await page.evaluate(() => window.__said)));
+    check(same(seen, [2, 3, 4, 5]), `${at}: one scene each (${seen.join(", ")})`);
+    check(same(said, ["", ...LINES.slice(1), OVER]), `${at}: and each is said once (${JSON.stringify(said)})`);
+    check((await button.count()) === 0, `${at}: the last scene has no such button`);
+    if (keys) {
+      const focus = (await focusNow(page)).text;
+      const told = await page.locator("[data-scene]").getAttribute("aria-describedby");
+      check(focus === "the film" && told === null, `${at}: the focus is on the film then, which does not read out all of its text again (${focus})`);
+    }
+    await act();
+    await sleep(700);
+    const there = new URL(page.url()).pathname; // (what stands after ? is the feed's: the manga that it shows)
+    check((await tab.now()) === 5 && there === "/feed", `${at}: one more does nothing (scene ${await tab.now()}, ${there})`);
+    if (keys) {
+      await page.keyboard.press("Tab");
+      check((await focusNow(page)).text === "Close", `${at}: and Tab goes on from there (${(await focusNow(page)).text})`);
+    }
+    await tab.end(at);
+  }
+  const plain = await visit({ size: PHONE });
+  await plain.sees(1);
+  check((await plain.page.getByRole("button", { name: "Next", exact: true }).count()) === 0 && (await plain.page.locator("[data-scene] > [role=status]").textContent()) === "", "still: with motion there is no such button, and nothing is said while it plays");
+  await plain.end("still: with motion");
 });
 
 // ---------------------------------------------------------------------------- fit
@@ -1050,7 +1170,7 @@ const textsNow = (page) =>
       const inner = corners.map(([px, py]) => [x + (px - x) * 0.75, y + (py - y) * 0.75]);
       out.push({ what, words, corners: what === "PanelSummary" ? quad(ink) : corners, ink: words ? quad(ink) : what === "PDF" ? inner : corners, clip, spills, size, weight: Number(cs.fontWeight), colour: cs.color, covered: over, target: el.closest("a, button") === el ? [box.width, box.height] : null });
     };
-    add(film.querySelector(part("skip")), film.querySelector(part("skip")).textContent, true, null);
+    for (const el of film.querySelectorAll(`${part("top")} button`)) add(el, el.textContent, true, null);
     for (const el of of(film, "name")) add(el, "PanelSummary", false, null);
     // on a page of panels all scenes that have been are to be seen; else the one that is on lies over the others
     const scenes = of(film, "scene");
@@ -1165,6 +1285,9 @@ async function weakGround(page, texts) {
     [shot, texts],
   );
 }
+/** What somebody has to read in scene `n`, with its buttons (here without motion), and how many texts it has at least, the drawn ones too. */
+const wordsOf = (n) => (n < 5 ? [LINES[n - 1], "Next", "Skip"] : [...STEPS, "Add a PDF", "Read the example first", "Close"]);
+const LEAST = [6, 14, 4, 4, 7];
 await part("fit", async () => {
   for (const size of SIZES) {
     const light = [];
@@ -1176,7 +1299,7 @@ await part("fit", async () => {
       let [count, drawn] = [0, Infinity];
       for (let n = 1; n <= 5; n++) {
         const at = `scene ${n}`;
-        await tab.jump(n);
+        if (!(await tab.jump(n))) wrong.cut.push(`${at}: not reached`);
         await sleep(150);
         const shot = await page.screenshot({ path: theme === "light" ? picture(`scene-${n}-${nameOf(size)}`) : undefined });
         if (theme === "light") light.push(shot);
@@ -1188,6 +1311,9 @@ await part("fit", async () => {
         if (ofPanels !== (size[0] >= 821 && size[1] >= 560)) wrong.panels.push(`${at}: ${ofPanels ? "a page of five panels" : "one scene"}`);
         if (wider) wrong.cut.push(`${at}: the page is wider than the window`);
         count += texts.length;
+        const [has, least] = [texts.map((t) => t.what), wordsOf(n)];
+        for (const what of least) if (!has.includes(what)) wrong.cut.push(`${at}: no "${what}"`);
+        if (texts.length < LEAST[n - 1]) wrong.cut.push(`${at}: only ${texts.length} texts`);
         for (const t of texts) {
           const out = outside(t);
           if (out > 0.5 || t.spills) wrong.cut.push(`${at}: "${t.what}" ${t.spills ? "is larger than its box" : `reaches ${out.toFixed(1)} px out`}`);
@@ -1246,7 +1372,7 @@ await part("fit", async () => {
     check(is > was * 1.3, `${tag}: the sentence grows (${Math.round(was)} to ${Math.round(is)} px high)`);
     const [cut, over] = [[], []];
     for (let n = 1; n <= 5; n++) {
-      await tab.jump(n);
+      if (!(await tab.jump(n))) cut.push(`scene ${n}: not reached`);
       await sleep(150);
       await page.screenshot({ path: picture(`doubled-${n}-${nameOf(size)}`) });
       const judge = async (texts) => {
@@ -1254,15 +1380,21 @@ await part("fit", async () => {
         for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) if (overlap(texts[i].corners, texts[j].corners) > 1) over.push(`scene ${n}: "${texts[i].what}" and "${texts[j].what}"`);
       };
       if (n < 5) {
-        await judge((await textsNow(page)).texts.filter((t) => t.words));
+        const words = (await textsNow(page)).texts.filter((t) => t.words);
+        for (const what of wordsOf(n)) if (!words.some((t) => t.what === what)) cut.push(`scene ${n}: no "${what}"`);
+        await judge(words);
         continue;
       }
       // the last scene may scroll: each of its words and buttons can be brought to where it is whole
       const parts = page.locator('[data-play="now"] :is(.introfilm-title, ol li, .introfilm-action)');
-      for (let i = 0; i < (await parts.count()); i++) {
+      const count = await parts.count();
+      if (count !== 6) cut.push(`scene 5: ${count} parts, not a title, three steps and two buttons`);
+      for (let i = 0; i < count; i++) {
         const what = await parts.nth(i).evaluate((el) => (el.scrollIntoView({ block: "center" }), el.textContent));
         const { texts } = await textsNow(page);
-        await judge(texts.filter((t) => t.what === what || t.what === what.slice(1)));
+        const these = texts.filter((t) => t.what === what || t.what === what.slice(1));
+        if (!these.length) cut.push(`scene 5: "${what}" is not to be found`);
+        await judge(these);
         if (i === 0) for (let a = 0; a < texts.length; a++) for (let b = a + 1; b < texts.length; b++) if (texts[a].words && texts[b].words && texts[a].what !== "Close" && overlap(texts[a].corners, texts[b].corners) > 1) over.push(`scene 5: "${texts[a].what}" and "${texts[b].what}"`);
       }
       await page.screenshot({ path: picture(`doubled-5-end-${nameOf(size)}`) });
@@ -1271,11 +1403,29 @@ await part("fit", async () => {
     check(!over.length, `${tag}: and none lies over another${over.length ? ` (${over.slice(0, 5).join("; ")})` : ""}`);
     await tab.end(tag);
   }
+  // a small phone on its side, under the bars of its browser: the sentence is whole, and so are the buttons (the last scene scrolls there)
+  for (const size of [[568, 232], [320, 180]]) {
+    const tag = `fit, ${nameOf(size)}`;
+    const tab = await visit({ size, reduced: true });
+    await tab.sees(1);
+    const cut = [];
+    for (let n = 1; n < 5; n++) {
+      if (!(await tab.jump(n))) cut.push(`scene ${n}: not reached`);
+      await sleep(150);
+      await tab.page.screenshot({ path: picture(`very-low-${n}-${nameOf(size)}`) });
+      const words = (await textsNow(tab.page)).texts.filter((t) => t.words);
+      for (const what of wordsOf(n)) if (!words.some((t) => t.what === what)) cut.push(`scene ${n}: no "${what}"`);
+      for (const t of words) if (outside(t) > 0.5 || t.spills || t.covered.length || t.size < 16) cut.push(`scene ${n}: "${t.what}" ${t.covered.length ? `lies under ${t.covered[0]}` : `reaches ${outside(t).toFixed(1)} px out, ${t.size} px`}`);
+      for (let i = 0; i < words.length; i++) for (let j = i + 1; j < words.length; j++) if (overlap(words[i].corners, words[j].corners) > 1) cut.push(`scene ${n}: "${words[i].what}" and "${words[j].what}"`);
+    }
+    check(!cut.length, `${tag}: the sentence and the buttons of scenes 1 to 4 are whole${cut.length ? ` (${cut.slice(0, 5).join("; ")})` : ""}`);
+    await tab.end(tag);
+  }
 });
 
 // ---------------------------------------------------------------------------- settings
 await part("settings", async () => {
-  for (const [who, me] of [["a visitor", GUEST], ["somebody who is signed in", MEMBER]]) {
+  for (const [who, me] of [["a visitor", GUEST], ["somebody who is signed in", { ...MEMBER, can_make: true }]]) {
     const tab = await visit({ path: "/settings", server: { me } });
     const { page } = tab;
     const button = page.getByRole("button", { name: "Watch the intro" });
@@ -1287,7 +1437,7 @@ await part("settings", async () => {
       await tab.jump(5);
       await page.getByRole("button", { name: "Close" }).click();
       await tab.comesTo("page");
-      await sleep(200);
+      await sleep(600); // (a click in the first 400 ms is not for the page: below)
       check((await focusNow(page)).text === "Watch the intro", `settings: afterwards the focus is on the button again`);
     }
     const trouble = await tab.styleTrouble(pressed);
@@ -1298,6 +1448,41 @@ await part("settings", async () => {
     await sleep(2000);
     check(same(await tab.phases(), ["page"]), `settings: and the feed of ${who} has none`);
     await tab.end(`settings, ${who}`);
+  }
+  {
+    // there the film goes back to its button: a press in the first moment does not open it again, a key does
+    const tab = await visit({ path: "/settings" });
+    const { page } = tab;
+    const button = page.getByRole("button", { name: "Watch the intro" });
+    await button.scrollIntoViewIfNeeded();
+    const box = await button.boundingBox();
+    let gap = Infinity;
+    for (let i = 0; i < 5 && gap > 390; i++) {
+      if ((await tab.now()) === "page") await button.click();
+      await tab.comesTo(1, 9000);
+      await page.evaluate(() => window.addEventListener("keydown", (e) => e.key === "Escape" && (window.__escaped = performance.now()), { capture: true, once: true }));
+      await page.keyboard.press("Escape");
+      await sleep(80);
+      await tab.press(box.x + box.width / 2, box.y + box.height / 2);
+      gap = (await clicksOf(tab)).at(-1) - (await page.evaluate(() => window.__escaped));
+      await sleep(1200);
+    }
+    check(gap < 390 && (await tab.now()) === "page", `settings: a click on the button ${Math.round(gap)} ms after Escape is not for it`);
+    await button.click();
+    check(await tab.comesTo(1, 9000), "settings: a later one is");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Enter");
+    await sleep(1500);
+    check((await tab.now()) === 1, "settings: and Enter is at once: the focus is on the button");
+    await tab.end("settings: a quick press");
+  }
+  for (const [who, me] of [["a visitor while making is closed", { ...GUEST, making: "owner" }], ["a visitor while signing up is closed", { ...GUEST, signup: "owner" }], ["somebody who is signed in, while making is closed", { ...MEMBER, making: "owner" }]]) {
+    const tab = await visit({ path: "/settings", server: { me } });
+    await tab.page.locator("#about").waitFor();
+    await sleep(1500);
+    const about = await tab.page.locator("#about").textContent();
+    check(about.length > 20 && !about.includes("Watch the intro") && !filmFilesOf(tab).length, `settings: ${who}: the film is not offered`);
+    await tab.end(`settings: ${who}`);
   }
   const tab = await visit({ path: "/settings", server: { file: (url) => (isOneOf(film.pictures)(url) ? "lost" : 0) } });
   const { page } = tab;
@@ -1317,6 +1502,8 @@ await part("settings", async () => {
 await part("stack", async () => {
   const live = await fetch(`${API}/feed`).then((r) => r.json(), () => null);
   if (!live?.items?.length) return check(false, `stack: ${API}/feed has no manga: start the stack and seed the state done (README.md)`);
+  const me = await fetch(`${API}/auth/me`).then((r) => r.json());
+  if (me.making !== "open" || me.signup !== "open") return check(false, "stack: a visitor cannot make a manga on this server, so there is no film: start it with MAKING=open and open sign-up (README.md)");
   for (const size of [WIDE, PHONE]) {
     const at = `stack, ${nameOf(size)}`;
     const tab = await visit({ size, path: "/", stack: true });
@@ -1328,9 +1515,8 @@ await part("stack", async () => {
     const behind = await page.evaluate(() => ({ art: !!document.querySelector("[data-slot] article svg"), inert: !!document.querySelector("main").closest("[inert]") || !!document.querySelector("main[inert]") }));
     check(behind.art && behind.inert, `${at}: the feed behind it is loaded already, and out of reach`);
     const ways = await page.locator("[data-scene] a").allTextContents();
-    const me = await fetch(`${API}/auth/me`).then((r) => r.json());
     const samples = await fetch(`${API}/samples`).then((r) => r.json());
-    const wanted = [me.making === "open" && "Add a PDF", samples.some((s) => s.id === sample.id && s.installed) && "Read the example first"].filter(Boolean);
+    const wanted = ["Add a PDF", samples.some((s) => s.id === sample.id && s.installed) && "Read the example first"].filter(Boolean);
     check(same(ways, wanted), `${at}: its buttons are the ones that this server has a way for (${ways.join(", ") || "none"})`);
     await page.getByRole("button", { name: "Close" }).click();
     await tab.comesTo("page");
@@ -1398,7 +1584,7 @@ await part("wire", async () => {
   const sum = more.reduce((all, [, n]) => all + n, 0);
   check(kinds.pictures > 0 && kinds.script > 0 && !kinds.style, `wire: the pictures and the script of the film were weighed, and no style came for it${kinds.style ? ` (${kinds.style} bytes)` : ""}`);
   check(sum <= WIRE, `wire: a first visitor loads ${(sum / 1000).toFixed(1)} kB for the film, at most ${WIRE / 1000} (${Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([kind, n]) => `${kind} ${(n / 1000).toFixed(1)}`).join(", ")})`);
-  const others = [...seen.keys()].filter((url) => film.files.has(bare(url)));
+  const others = [...seen.keys()].filter((url) => film.files.has(withoutQuery(url)));
   check(!others.length, `wire: whoever has the note loads nothing of it${others.length ? ` (${others.join(", ")})` : ""}`);
 });
 

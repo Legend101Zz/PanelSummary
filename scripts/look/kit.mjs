@@ -146,18 +146,18 @@ export async function lookChecks(page, scope, tag, opts = {}) {
   ];
 }
 
-/** A dialog is open: focus went in, Tab and Shift+Tab stay in. */
-export async function focusInChecks(page, tag) {
+/** A dialog is open: focus went in, Tab and Shift+Tab stay in. `tab`: the key that goes to every control; in Safari that is "Alt+Tab", unless its person has asked for all. */
+export async function focusInChecks(page, tag, { tab = "Tab" } = {}) {
   const inside = () => page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"));
   const out = [[await inside(), `${tag}: focus went into the dialog`]];
   const count = await page.evaluate(() => document.querySelectorAll("[role=dialog] :is(a[href],button:not([disabled]),input:not([disabled]))").length);
   let stays = true;
   for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tab);
     if (!(await inside())) stays = false;
   }
   for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press(`Shift+${tab}`);
     if (!(await inside())) stays = false;
   }
   out.push([stays, `${tag}: Tab and Shift+Tab stay inside the dialog (${count} controls)`]);

@@ -380,11 +380,12 @@ every check that runs `book-check.mjs` (the guard and scroll runs, the `bc-*` an
 ## The first-visit film: `intro-check.mjs`
 
 Opens the feed in browsers that have never been here, and watches frame by frame what is to be seen: the feed, the paper over it, or one of the five scenes. It
-answers for the API itself, with the page art of `backend/samples`, so any web server of this worktree will do. Only the part `stack` asks the server. It
+answers for the API itself, with the page art of `backend/samples`, so any web server of this worktree will do. Only the part `stack` asks the server, and that one
+must run with `MAKING=open`: while a visitor could not make a manga there is no film (the part `gate` plays that too). It
 measures time, so it runs alone; the whole of it takes about nine minutes.
 
 ```zsh
-node scripts/look/intro-check.mjs                                      # against the fixture stack, seeded with `done`
+node scripts/look/intro-check.mjs                                      # against the fixture stack (MAKING=open), seeded with `done`
 PLAYWRIGHT_BROWSERS_PATH=<folder> node scripts/look/intro-check.mjs --browser webkit
 cd frontend && NEXT_PUBLIC_API_URL=http://localhost:8150 npx next build && npx next start -p 3150        # nothing listens on 8150
 node scripts/look/intro-check.mjs --built                              # the same without `stack`, and with `wire`
@@ -398,7 +399,9 @@ node scripts/look/intro-check.mjs --built                              # the sam
   visitor gets no film. So the check gives the page a word of its own for it, but for two cases that ask nothing until the film has been decided on.
 - **A tab of a steered browser can't be put in the background**: neither another tab nor a small window makes it `hidden`. The check plays that too. A real one,
   on a phone, is for a person to try.
-
+- **For 400 ms after the film a click reaches nothing** (`frontend/components/intro/holdPresses.ts`): it was meant for the film. A script is quick enough for that. So wait half a
+  second after the end before the next click; a key goes through at once.
+- **`jump`, `sees` and `comesTo` answer whether they got there**, and stop nothing. A row that goes on without looking at the answer can pass on an empty page: use it.
 - **The film's style is no file.** It is written in `frontend/components/intro/film.module.css`, and `node scripts/intro/make-style.mjs` makes text of it, which
   is in the film's script (`filmStyle.ts`): run that after every change of the CSS (a unit test says so). A CSS file that comes later can be late or lost alone:
   Next does not wait for it, and React holds the whole page until it is there, longer than the 4 s after which the film is given up. Should the film ever have
