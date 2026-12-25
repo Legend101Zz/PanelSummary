@@ -23,6 +23,21 @@ export function launchChrome(extra = {}, chromium = createRequire(new URL("../..
 /** Whether the site beside this script has its Share buttons: `FEATURES.share` in frontend/lib/features.ts. */
 export const sharingIsOn = () => /\bshare: true\b/.test(readFileSync(new URL("../../frontend/lib/features.ts", import.meta.url), "utf8"));
 
+/** What a browser keeps once it has shown the first-visit film, written out here on purpose: INTRO_KEY and its value in frontend/lib/intro.ts (a test holds them together). */
+export const INTRO_NOTE = ["ps-intro", "seen"];
+
+/**
+ * A browser that has been here before: no first-visit film, and no paper over the feed while the site learns who this is. For a context or a page, before its
+ * first address. Every check that opens the feed for somebody who is not signed in starts with it, or a visitor gets the film where the check looks for the
+ * feed. A check whose subject is a browser that has never been here (intro-check.mjs) does without, and says so.
+ */
+export const hasSeenIntro = (target) =>
+  target.addInitScript(([key, value]) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {} // a page with no storage of its own (about:blank) has no feed either
+  }, INTRO_NOTE);
+
 /**
  * Around a route callback that asks the server itself (`route.fetch()`). The app asks again and again, so such a call can still be out when the
  * script closes the page: the library then throws inside the callback, where nothing catches it, and the script ends with no result. Nobody waits

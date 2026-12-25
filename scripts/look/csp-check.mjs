@@ -27,7 +27,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { launchChrome } from "./kit.mjs";
+import { hasSeenIntro, launchChrome } from "./kit.mjs";
 import { orderedPool } from "./lib.mjs";
 
 const stop = (line) => {
@@ -204,6 +204,7 @@ async function open({ width = 1440, theme = "light", world = {}, rewrite, naked 
     });
   }
   await ctx.exposeBinding("__violation", (_source, text) => void seen.violations.push(text));
+  await hasSeenIntro(ctx);
   await ctx.addInitScript((chosenTheme) => {
     window.__in = []; // what a stranger's script leaves behind
     try {
