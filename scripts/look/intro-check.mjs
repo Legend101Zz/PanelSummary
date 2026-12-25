@@ -686,7 +686,8 @@ await part("press", async () => {
         await tab.sees(1);
         await tab.jump(4);
         await tab.page.keyboard.press("ArrowRight");
-        await tab.page.waitForFunction(() => window.__scenes.at(-1) === 5, null, { polling: "raf" });
+        // as soon as the button is under the finger: it comes flying
+        await tab.page.waitForFunction(([x, y]) => window.__scenes.at(-1) === 5 && !!document.elementFromPoint(x, y)?.closest("a"), [x, y], { polling: "raf" });
         await tab.press(x, y);
         await sleep(900);
         after = (await clicksOf(tab)).at(-1) - cameAt(await tab.log(), 5);
@@ -700,7 +701,12 @@ await part("press", async () => {
       }
       const still = await tab.now();
       const there = new URL(tab.page.url()).pathname;
-      check(still === 5 && there === "/feed", `${at}: "${name}" is pressed ${Math.round(after)} ms after it came, and that does nothing: scene ${still}, ${there}`);
+const quiet = still === 5 && there === "/feed";
+            check(quiet, `${at}: "${name}" is pressed ${Math.round(after)} ms after it came, and that does nothing: scene ${still}, ${there}`);
+      if (!quiet) {
+        await tab.end(`${at}, ${name}`);
+        continue;
+      }
       const link = tab.page.getByRole("link", { name });
       const now = await link.boundingBox();
       await tab.press(now.x + now.width / 2, now.y + now.height / 2);
