@@ -98,6 +98,34 @@ describe("the film's style as text", () => {
     ])
       expect(() => filmStyle(css, paper), css).toThrow(/make-style/);
   });
+
+  describe("and says which thing it is that it would write wrongly", () => {
+    const stops = (cases: string[], why: RegExp) => {
+      for (const css of cases) expect(() => filmStyle(css, paper), css).toThrow(why);
+    };
+    it("a text in quotes: it would lose spaces and what looks like a comment", () => {
+      stops(['.a::before { content: "one, two  three"; }', '.a::before { content: "/* x */"; }', ".a::before { content: ''; }", '.a { font-family: "Some Font"; }', '.a::before { content: "[x="; }'], /in quotes/);
+    });
+    it("the value of an attribute that is no plain word: a dot in it would be taken for a class", () => {
+      stops(['.a[data-x="v1.beta"] { color: red; }', '.a[data-x="a  b"] { color: red; }', ".a[data-x='1'] { color: red; }"], /in quotes/);
+      expect(made('.a[data-x="v1-beta"] { color: red; }').text).toBe('.introfilm-a[data-x="v1-beta"]{color:red}');
+    });
+    it("a class that begins with no letter: it would keep its name", () => {
+      stops(["._b { color: red; }", ".-b { color: red; }", ".a ._b { color: red; }", "@media (min-width: 1px) { .a.-b { color: red; } }"], /begins with a letter/);
+    });
+    it("a file: its address counts from the CSS, and a style in the page has none", () => {
+      stops([".a { background: url(./art/x.webp); }", ".a { background: URL( x.webp ); }"], /url\(/);
+      stops(['.a { background: url("./art/x.webp"); }'], /make-style/);
+    });
+    it("a class of the cover that has more than its one rule: the others would be lost", () => {
+      const film = '.a { composes: paper from "./cover.module.css"; }';
+      expect(made(film).text).toBe(".introfilm-a{color:red;z-index:100}");
+      expect(made(film, `${paper} .paper-2 { color: blue; }`).text).toBe(".introfilm-a{color:red;z-index:100}");
+      for (const more of [".paper:focus { outline: none; }", ".paper { color: blue; }", "@media (min-width: 1px) { .paper { color: blue; } }", ".cover .paper { color: blue; }"])
+        expect(() => filmStyle(film, `${paper} ${more}`), more).toThrow(/more than one rule/);
+      for (const inside of ['content: "x"', "background: url(x.webp)", "composes: other"]) expect(() => filmStyle(film, `.paper { ${inside}; }`), inside).toThrow(/make-style/);
+    });
+  });
 });
 
 describe("what the film's script brings with it", () => {

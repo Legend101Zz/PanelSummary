@@ -5,7 +5,8 @@
 // The film shows its style itself (Film.tsx), so that script and style come together or not at all. As a CSS file of its own, for later, the style came alone:
 // Next does not wait for it, and React holds the whole page until it is there. And in the style of a page, everybody would load it who never sees the film.
 // What Next does to a `.module.css` is done here: each class and each @keyframes gets a name that nothing else on the site has, and `composes: ... from
-// "./cover.module.css"` is written out. It knows what the film's CSS uses, and stops at anything else. filmStyle.test.ts fails when the two do not belong together.
+// "./cover.module.css"` is written out. One thing is not: Next also adds what older browsers want before a name (-webkit-...). Where the film needs one, its CSS
+// says it. It knows what the film's CSS uses, and stops at anything else. filmStyle.test.ts fails when the two do not belong together.
 import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -44,21 +45,33 @@ const declarationsOf = (body) => {
   });
 };
 
-/** No comments, and one space where there were more. No text of the film's CSS stands in quotes, but for the name of a file and the value of an attribute. */
+/** No comments, and one space where there were more: also in a text in quotes, so there may be none (known). */
 const plain = (css) => css.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\s+/g, " ").trim();
 const tight = (text) => text.replace(/\s*,\s*/g, ",");
 
+/** Stops at what would come out wrong without a word. In quotes stand only the file after `composes` and an attribute's value that is a plain word. */
+function known(css) {
+  const quotes = css.replace(/(composes: ?[\w-]+ from )"[^"]*"/g, "$1").replace(/(\[[\w-]+=)"[\w-]*"\]/g, "$1]").match(/.{0,40}["'].{0,20}/);
+  if (quotes) stop(`something in quotes that it cannot carry over: ${quotes[0]}`);
+  if (/url\(/i.test(css)) stop("a file in url(...): its address counts from the CSS file, and here there is none");
+  return css;
+}
+
 /** The text of filmStyle.ts. `film` and `cover` are the text of film.module.css and of cover.module.css. */
 export function filmStyle(film, cover) {
-  const css = plain(film);
+  const css = known(plain(film));
   if (/[`\\]|\$\{/.test(css)) stop("a sign that means something else in the script");
   const moves = [...css.matchAll(/@keyframes ([\w-]+)/g)].map(([, name]) => name);
   const [classes, used] = [new Set(), new Set()];
 
   const shared = (value) => {
     const [, name, file] = value.match(/^([\w-]+) from "([^"]+)"$/) ?? [];
-    const rule = file === COVER && blocksOf(plain(cover)).find(([selector]) => selector === `.${name}`);
-    return rule ? declarationsOf(rule[1]) : stop(`composes: ${value}. It knows a class of ${COVER}, and no other`);
+    const other = plain(cover);
+    const rule = file === COVER && blocksOf(other).find(([selector]) => selector === `.${name}`);
+    if (!rule) stop(`composes: ${value}. It knows a class of ${COVER}, and no other`);
+    if (other.match(new RegExp(`\\.${name}(?![\\w-])`, "g")).length > 1) stop(`.${name} has more than one rule in ${COVER}, and only the first would come along`);
+    if (/composes/.test(rule[1])) stop(`.${name} of ${COVER} composes another class`);
+    return declarationsOf(known(rule[1]));
   };
   const move = (one) => {
     const name = one.trim().split(" ").find((word) => moves.includes(word));
@@ -74,6 +87,7 @@ export function filmStyle(film, cover) {
       .map(([name, value]) => `${name}:${/^animation(-name)?$/.test(name) ? value.split(/,(?![^(]*\))/).map(move).join(",") : value}`)
       .join(";");
   const rule = ([selector, text]) => {
+    if (/\.(?![a-z])/i.test(selector)) stop(`"${selector}": the name of a class begins with a letter`);
     if (/^@|:global|:local/.test(selector) || !/\.[a-z]/i.test(selector)) stop(`"${selector}" is not a rule for a class of the film`);
     const own = selector.replace(/\.([a-z][\w-]*)/gi, (_, name) => (classes.add(name), `.${PREFIX}${name}`));
     return `${tight(own).replace(/ ([>+~]) /g, "$1")}{${body(text)}}`;
