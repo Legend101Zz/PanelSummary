@@ -444,11 +444,21 @@ describe("the files of the film", () => {
     const tokens = read("../../app/tokens.css");
     const [day, night] = [colours(rule(tokens, ":root")), colours(rule(tokens, ':root[data-theme="dark"]'))];
     const film = read("film.module.css");
-    const own = colours(rule(film, "\n.film"));
+    const own = new Map([...colours(rule(film, "\n.film")), ...colours(rule(read("cover.module.css"), ".paper"))]);
     const used = new Set([film, read("../ui/Button.module.css"), rule(read("../ui/motifs.module.css"), ".tone")].flatMap((css) => [...css.matchAll(/var\((--app-[\w-]+)/g)].map(([, name]) => name)));
     const changing = [...used].filter((name) => night.has(name));
     expect(changing.length).toBeGreaterThan(8);
     expect(Object.fromEntries(changing.map((name) => [name, own.get(name)]))).toEqual(Object.fromEntries(changing.map((name) => [name, day.get(name)])));
+  });
+
+  it("the cover before the film and the film lie on one paper: its colour, its place and its layer are written once", () => {
+    const [film, cover] = [read("film.module.css"), read("cover.module.css")];
+    const paper = rule(cover, ".paper");
+    for (const said of ["position: fixed;", "inset: 0;", "z-index: 100;", "background: var(--app-paper);", "color-scheme: light;"]) expect(paper).toContain(said);
+    expect(rule(cover, "\n.cover")).toContain("composes: paper;");
+    const own = rule(film, "\n.film");
+    expect(own).toContain('composes: paper from "./cover.module.css";');
+    expect(own).not.toMatch(/(^|[;\s])(position|inset|z-index|background|color-scheme|--app-paper):/);
   });
 
   it("on the wide page a new scene comes from the left edge of its own panel, and at no moment lies over the panel before", () => {

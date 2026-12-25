@@ -1,9 +1,15 @@
-/* The paper of the film before the film: it hides the feed at once, so that nothing pops over a manga that somebody began to read. */
-.cover {
+/* What the film and the cover before it lie on, over the whole page: one paper, by day and at night, so that nothing changes when the film takes the place of
+   the cover. The colour is the light value of tokens.css (Film.test.tsx holds it to that). */
+.paper {
+  --app-paper: #F4EFE3;
+  color-scheme: light;
   position: fixed;
   inset: 0;
-  z-index: 100; /* where the film is (film.module.css) */
-  background: #F4EFE3; /* its paper, by day and at night */
-  color-scheme: light;
+  z-index: 100; /* where the dialogs are (Modal.module.css) */
+  background: var(--app-paper);
+}
+/* Before the film: it hides the feed at once, so that nothing pops over a manga that somebody began to read. */
+.cover {
+  composes: paper;
   touch-action: none;
 }

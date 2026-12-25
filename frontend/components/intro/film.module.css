@@ -7,9 +7,8 @@
    The words that say something (the sentences, the steps, the buttons) are not part of a picture: they grow with the text size of the person. */
 
 .film {
+  composes: paper from "./cover.module.css"; /* its place over the page, too */
   /* Its pages are paper, by day and at night: the light values of tokens.css, for the film and for the shared buttons in it (Film.test.tsx holds them to it). */
-  color-scheme: light;
-  --app-paper: #F4EFE3;
   --app-card: #FBF8F1;
   --app-tint-sun: #F4E5C2;
   --app-ink: #17140F;
@@ -24,12 +23,8 @@
   --app-dot: rgba(23, 20, 15, 0.20);
   --app-sun: #F2C849;
 
-  position: fixed;
-  inset: 0;
-  z-index: 100; /* where the dialogs are (Modal.module.css) */
   height: 100dvh;
   overflow: hidden;
-  background: var(--app-paper);
   color: var(--app-ink);
   font-family: var(--app-font-ui);
   font-weight: 700;
