@@ -71,7 +71,7 @@
 .scene[data-play="none"] { display: none; }
 .edge { display: none; }
 /* --s: how large the scene is, against the one it was measured on. For the words, which stand on no sheet. */
-.panel { position: absolute; inset: 0; clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%); isolation: isolate; overflow: hidden; container-type: size; }
+.panel { --from: polygon(0% 0%, 0% 0%, -40% 100%, 0% 100%); /* where it comes from */ position: absolute; inset: 0; clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%); isolation: isolate; overflow: hidden; container-type: size; }
 .back { position: absolute; inset: 0; }
 /* Rays from a clear middle. They reach past the edge of every scene, so that they end nowhere on it. */
 .burst {
@@ -304,7 +304,7 @@
 
   .board { inset: var(--head) 0 3.5%; }
   .scene, .scene[data-play="none"] { display: block; inset: auto; left: var(--panel-left); top: var(--panel-top); width: var(--panel-width); height: var(--panel-height); }
-  .panel { clip-path: var(--panel-cut); }
+  .panel { --from: var(--panel-from); clip-path: var(--panel-cut); }
   .edge { display: block; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
   .edge polygon { fill: none; stroke: var(--app-ink); stroke-width: 6; }
   .scene[data-play="none"] .edge { opacity: 0.3; }
@@ -348,7 +348,7 @@
 .scene[data-play="now"] .line { animation: say 240ms 260ms ease-out backwards; }
 .scene[data-play="now"] .burst { animation: rays var(--time) linear backwards; }
 @keyframes fill { from { transform: scaleX(0); } }
-@keyframes wipe { from { clip-path: polygon(0% 0%, 0% 0%, -40% 100%, 0% 100%); } }
+@keyframes wipe { from { clip-path: var(--from); } }
 @keyframes ink { from { opacity: 0.3; } }
 @keyframes say { from { opacity: 0; transform: translateY(-40%); } }
 @keyframes rays {

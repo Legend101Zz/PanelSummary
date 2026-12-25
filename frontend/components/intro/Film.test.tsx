@@ -451,6 +451,28 @@ describe("the files of the film", () => {
     expect(Object.fromEntries(changing.map((name) => [name, own.get(name)]))).toEqual(Object.fromEntries(changing.map((name) => [name, day.get(name)])));
   });
 
+  it("on the wide page a new scene comes from the left edge of its own panel, and at no moment lies over the panel before", () => {
+    const film = read("film.module.css");
+    const wide = film.slice(film.indexOf("@media (min-width: 821px) and (min-height: 560px) {"));
+    expect(rule(wide, "\n  .panel")).toMatch(/--from: var\(--panel-from\);[^}]*clip-path: var\(--panel-cut\);/);
+    expect(film).toMatch(/@keyframes wipe \{ from \{ clip-path: var\(--from\); \} \}/);
+    const styles = [...play().html().matchAll(/style="([^"]*--panel-cut[^"]*)"/g)].map((m) => m[1]);
+    expect(styles).toHaveLength(5);
+    for (const style of styles) {
+      const corners = (name: string) => [...(style.match(new RegExp(`${name}:polygon\\(([^)]*)\\)`))?.[1] ?? "").matchAll(/(-?[\d.]+)% (-?[\d.]+)%/g)].map(([, x, y]) => [+x, +y]);
+      const [from, cut] = [corners("--panel-from"), corners("--panel-cut")];
+      expect([from.length, cut.length]).toEqual([4, 4]);
+      for (let t = 0; t <= 1; t += 0.05) {
+        const at = from.map(([x, y], i) => [x + (cut[i][0] - x) * t, y + (cut[i][1] - y) * t]);
+        // inside: on the right hand of each edge, going round clockwise
+        for (const [x, y] of at) cut.forEach(([ax, ay], i) => {
+          const [bx, by] = cut[(i + 1) % 4];
+          expect((bx - ax) * (y - ay) - (by - ay) * (x - ax), `${style} at ${t}`).toBeGreaterThanOrEqual(-0.01);
+        });
+      }
+    }
+  });
+
   it("the pictures weigh 130 kB at most, together", () => {
     const art = resolve(__dirname, "art");
     expect(readdirSync(art).reduce((sum, name) => sum + statSync(resolve(art, name)).size, 0)).toBeLessThanOrEqual(130_000);

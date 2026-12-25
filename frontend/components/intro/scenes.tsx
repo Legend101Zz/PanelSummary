@@ -102,7 +102,7 @@ function Page({ src, className }: { src: string; className?: string }) {
   return <img src={src} alt="" decoding="sync" draggable={false} className={className} />;
 }
 
-/** The panels of the wide page: the corners of each, clockwise from the top left, in % of the board. */
+/** The panels of the wide page: the corners of each, clockwise from the top left, in % of the board. Its scene comes from the left edge (`--panel-from`). */
 const PANELS = [
   [[2.2, 0], [38, 0], [35, 48], [2.2, 48]],
   [[39.2, 0], [97.8, 0], [97.8, 48], [36.2, 48]],
@@ -114,9 +114,11 @@ const PANELS = [
   const [left, top] = [Math.min(...xs), Math.min(...ys)];
   const [width, height] = [Math.max(...xs) - left, Math.max(...ys) - top];
   const inside = corners.map(([x, y]) => [((x - left) / width) * 100, ((y - top) / height) * 100].map((n) => +n.toFixed(2)));
+  const [topLeft, , , lowLeft] = inside;
+  const polygon = (list: number[][]) => `polygon(${list.map(([x, y]) => `${x}% ${y}%`).join()})`;
   return {
     points: inside.map((corner) => corner.join()).join(" "),
-    style: { "--panel-left": `${left}%`, "--panel-top": `${top}%`, "--panel-width": `${width}%`, "--panel-height": `${height}%`, "--panel-cut": `polygon(${inside.map(([x, y]) => `${x}% ${y}%`).join()})` } as CSSProperties,
+    style: { "--panel-left": `${left}%`, "--panel-top": `${top}%`, "--panel-width": `${width}%`, "--panel-height": `${height}%`, "--panel-cut": polygon(inside), "--panel-from": polygon([topLeft, topLeft, lowLeft, lowLeft]) } as CSSProperties,
   };
 });
 const NAMES = [styles.drop, styles.fly, styles.draw, styles.turn, styles.yours];
