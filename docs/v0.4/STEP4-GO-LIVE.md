@@ -6,9 +6,11 @@ This page is for the person who runs the live server. It takes step 4 of v0.4 li
   an account, until its maker turns it off.
 - **Preview pictures.** The API draws the picture that a chat app shows beside a link, at `/api/cards/...`.
 - **The first-visit film.** Who opens the site for the first time in a browser, and is not signed in, sees 17 seconds of what it does, over the feed. It is a
-  part of the screens: it needs nothing from the server and has no step of its own, only item 6 of step 6.
+  part of the screens: it needs nothing from the server and has no step of its own, only item 6 of step 6. **It shows only while everybody may make a manga**
+  (`MAKING=open` and `SIGNUP_MODE=open`, step 13 of [`STEP3-GO-LIVE.md`](STEP3-GO-LIVE.md)), for it ends with the button "Add a PDF". Until then nobody gets it, and nobody misses it:
+  it comes at the first visit after the opening.
 
-There is no switch for it in the settings. It is open from the moment that step 5 is done.
+There is no switch for the links in the settings. They are open from the moment that step 5 is done.
 
 **Step 3 must be live first**, all of [`STEP3-GO-LIVE.md`](STEP3-GO-LIVE.md). This page works in the same way: a **Do**, a **Check**, an **If not** and
 an **Undo** in every step, the marks **LOOK**, **CAN'T BE UNDONE** and **NEEDS A YES** (the owner of the site must say yes first, on that day), "In
@@ -325,7 +327,9 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
    ```
 
 5. The check of step 2 once more, with a new `<word>`.
-6. **The film**, on a phone and on a computer. Open `https://<the live site>/` in a **new private window**, touch nothing, and look:
+6. **The film**, on a phone and on a computer. **While making is closed (`MAKING=owner`) there is none:** a new private window shows plain paper for a moment and then the feed,
+   and Settings there has no "Watch the intro". That is right. Only the owner, signed in, can see it already: Settings, About, "Watch the intro". Come back to this item when
+   making is open to everybody. Then open `https://<the live site>/` in a **new private window**, touch nothing, and look:
 
    - Paper lies over the page for a moment, then come five scenes: "You drop in a book.", "The AI reads the story.", "Then it draws, panel by panel.", "You read it
      as manga." and "YOUR TURN!". The first four take 17 seconds, the last one stays. On a computer they are five panels of one page, on a phone each has the
@@ -336,6 +340,7 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 
    **To see it again**, also when signed in: Settings, About, "Watch the intro". Or a new private window. (All private windows that are open at one time count as one
    browser: close them all first.)
+   - No film, only the feed, and Settings in the same window has no "Watch the intro": making or sign-up is closed.
    - No film, only the feed: somebody pressed something while the page was still loading, a file took more than 4 seconds, or this browser keeps nothing for
      any site (it would get the film at every visit, so it gets none). Try once more in a new private window. Still none: Settings, About, "Watch the intro"
      says whether the film itself can be loaded.
@@ -350,6 +355,9 @@ LOOK: if pm2 or another program runs the screens, the two go to where it keeps i
 There is no switch for it on the server. It is one line of code: take `<IntroGate />` out of `frontend/app/(app)/feed/page.tsx` in the `<new release folder>`, build the
 screens again as in step 3, and restart them. Nobody gets the film by itself any more. (Settings, About, "Watch the intro" still shows it to who asks for it: that is
 `<WatchIntro />` in `frontend/components/settings/SettingsScreen.tsx`.) Browsers that have seen it keep their note, and get no second film when the line comes back.
+
+**That holds for this release folder only.** The next release is made from the repository, where the line still is, and brings the film back. So tell the person who knows the
+code on the same day: the line has to go there too, by a pull request, before the next release. (Closing making takes the film away as well, but closes much more.)
 
 # Pictures off, links stay
 
