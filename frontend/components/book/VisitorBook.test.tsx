@@ -119,7 +119,7 @@ describe("VisitorBook", () => {
       expect(html, name).not.toContain("Keep private");
       expect(html, name).not.toContain("Show page beats");
       expect(html, name).not.toContain('role="switch"');
-      expect(html, name).not.toContain("<button");
+      expect(html, name).not.toMatch(/<button(?![^>]* aria-label="Share")/);
     }
   });
 
@@ -176,7 +176,8 @@ describe("visitorState: only what a reader may know", () => {
 describe("the site owner on a member's book", () => {
   const THEIRS: BookDetail = { ...BOOK, mine: false, can_edit: true, can_make: false, can_see_source: true };
   const waits = (over: Partial<EditionDetail> = {}, pages: PageStatus[] = []) => edition("queued", pages, { lane: "free", queue: { ahead: 2, closed: false }, reduced: false, ...over } as Partial<EditionDetail>);
-  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
+  /** Every button but Share, which bookShare.test.tsx looks at. */
+  const buttons = (html: string) => [...html.matchAll(/<button(?![^>]* aria-label="Share")[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[1].replace(/<[^>]+>/g, "").trim());
 
   it("a manga that waits says so, in words about the book and not about 'yours', with Stop drawing and nothing else to press", () => {
     const html = unescape(render(waits(), { onStop: () => undefined }, THEIRS));

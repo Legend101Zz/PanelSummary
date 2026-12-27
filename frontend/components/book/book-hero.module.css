@@ -189,7 +189,7 @@
 /* The skeleton's own height is that of the finished book's top: a guest's (the default), and for the remembered maker view the maker's
    finished book, unless the last book this browser saw was somebody else's (data-view-book: a reader's page again). Measured from the real top (shift-check.mjs --pages book, the finished state), 1180 and up / 821 to 1179 / 820 and below.
    The blocks inside are sized to fit under that height (shift-check.mjs reads the skeleton against the settled top and fails above 24 px):
-   a guest's body is the one button, and the maker's view adds the card (.skCard, below), which is what makes the maker's top taller.
+   a guest's body is the button to read and Share (on a phone one under the other), and the maker's view adds the card (.skCard, below), which is what makes the maker's top taller.
    The skeleton's top is an aria-hidden box with nothing to press; the real top has no such floor. */
 .skTop { min-height: 587px; }
 :global(html[data-view="maker"]) .skTop { min-height: 615px; }
@@ -232,9 +232,9 @@
 
   .volume { width: 136px; gap: 6px; padding: 10px 12px 10px 28px; }
   .skVolume { width: 136px; height: 289px; }
-  .skTop { min-height: 423px; }
-  :global(html[data-view="maker"]) .skTop { min-height: 632px; }
-  :global(html[data-view-book="other"]) .skTop { min-height: 423px; }
+  .skTop { min-height: 493px; }
+  :global(html[data-view="maker"]) .skTop { min-height: 712px; }
+  :global(html[data-view-book="other"]) .skTop { min-height: 493px; }
   :global(html[data-view="maker"]) .skCard { height: 191px; }
   .info { --sk-title: 78px; }
   /* the ribbon takes a third of this narrow cover: the title goes under it, not beside it, so its words stay whole */

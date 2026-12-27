@@ -1,7 +1,7 @@
 import type { MeUser } from "@/lib/api";
 import { describe, expect, it } from "vitest";
 import { FEATURES } from "@/lib/features";
-import { currentNav, homeHref, makeSlot, railItems, tabItems } from "./nav";
+import { currentNav, homeHref, makeHref, makeSlot, railItems, tabItems } from "./nav";
 
 const OFF = { ...FEATURES, feed: false };
 const labels = (items: { label: string }[]) => items.map((i) => i.label);
@@ -61,6 +61,13 @@ describe("Make", () => {
     expect(makeSlot({ ...me, canMake: false })).toBe("none");
     expect(makeSlot({ ...me, status: "loading", canMake: false })).toBe("empty");
     expect(makeSlot({ ...me, status: "offline" })).toBe("empty");
+  });
+  it("has an address for whom it is shown, and none for anybody else", () => {
+    const guest = { status: "ready" as const, canMake: false, user: null, signup: "open" as const, google: true, making: "open" as const };
+    expect(makeHref(guest)).toBe("/upload");
+    expect(makeHref({ ...guest, making: "owner" })).toBeNull();
+    expect(makeHref({ ...guest, status: "loading" })).toBeNull();
+    expect(makeHref({ ...guest, user: { id: "u1" } as unknown as MeUser })).toBeNull();
   });
   it("a guest has it too where anyone may sign in and making is open: it opens /upload, which asks to sign in", () => {
     const guest = { status: "ready" as const, canMake: false, user: null, signup: "open" as const, google: true, making: "open" as const };

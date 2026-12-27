@@ -123,7 +123,7 @@ describe("the sign-in dialog when making is open", () => {
     const html = dialog({ making: "open" });
     expect(html).toMatch(/<h2[^>]*>Sign in to make your own manga<\/h2>/);
     expect(html).toContain("Sign in to save manga to your shelf and make your own. <b>You get 10 free manga pages.</b>");
-    expect(html).not.toMatch(/\b[Ss]hare\b/);
+    expect(html).not.toMatch(/\b[Ss]hare\b/); // that needs no account
   });
   it("keeps today's words while making is closed, while we ask, and when the server did not answer: no free pages are promised", () => {
     for (const me of [{ making: "owner" as const }, { status: "loading" as const, making: "open" as const }, { status: "offline" as const, making: "open" as const }]) {

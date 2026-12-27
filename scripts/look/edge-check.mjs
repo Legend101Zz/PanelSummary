@@ -298,11 +298,11 @@ for (const [w, h] of [
   await shelf(page);
   await pickUp(page, PRINCE);
   s = await state(page);
-  check(s.inDialog && s.actions.join("|") === "See progress|Read page 1", `${w} (c) drawing: focus on the first action (${s.active})`);
+  check(s.inDialog && s.actions.join("|") === "See progress|Read page 1|Share", `${w} (c) drawing: focus on the first action (${s.active}; ${s.actions.join(", ")})`);
   seed("complete");
   await ownerStill(page, `${w} (c)`);
-  s = await waitForActions(page, ["Read", "Book page"]);
-  check(s.actions.join("|") === "Read|Book page", `${w} (c) after the poll the actions are the finished ones (${s.actions.join(", ")})`);
+  s = await waitForActions(page, ["Read", "Book page", "Share"]);
+  check(s.actions.join("|") === "Read|Book page|Share", `${w} (c) after the poll the actions are the finished ones (${s.actions.join(", ")})`);
   check(s.inDialog && !s.onBody, `${w} (c) focus stayed inside the dialog (${s.active})`);
   await page.screenshot({ path: `${OUT}c-finished-while-out-${w}.png` });
   await page.keyboard.press("Escape");
@@ -317,8 +317,8 @@ for (const [w, h] of [
   await pickUp(page, PRINCE);
   seed("cancelled");
   await ownerStill(page, `${w} (d)`);
-  s = await waitForActions(page, ["Resume drawing", "Read the drawn pages"]);
-  check(s.actions.join("|") === "Resume drawing|Read the drawn pages", `${w} (d) after the poll the actions are the stopped ones`);
+  s = await waitForActions(page, ["Resume drawing", "Read the drawn pages", "Share"]);
+  check(s.actions.join("|") === "Resume drawing|Read the drawn pages|Share", `${w} (d) after the poll the actions are the stopped ones (${s.actions.join(", ")})`);
   check(s.inDialog && !s.onBody, `${w} (d) focus did not fall to <body>: it is in the dialog (${s.active})`);
   check(s.onDialog && !s.onResume, `${w} (d) focus is on the dialog itself, not on Resume drawing (${s.active})`);
   await page.screenshot({ path: `${OUT}d-stopped-while-out-${w}.png` });

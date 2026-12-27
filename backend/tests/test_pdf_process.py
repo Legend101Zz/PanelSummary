@@ -268,6 +268,7 @@ def answer_twice():
 def new_line(monkeypatch) -> None:
     """As in a process that has not opened a PDF yet. A stop stays with this line: other tests go on with theirs."""
     monkeypatch.setattr(pdf_process, "_LINE", pdf_process._Line())
+    monkeypatch.setattr(pdf_process, "_CARD_LINE", pdf_process._Line(pdf_process.CARDS))
 
 
 def gone(pid: int, within: float = 2.0) -> bool:

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { API_URL } from "@/lib/api";
 import { hostsPolicy, policy } from "@/lib/csp";
+import { underLink } from "@/lib/shareAddress";
 
 const CSP = "content-security-policy";
 
@@ -23,8 +24,16 @@ export function middleware(request: NextRequest) {
   const headers = new Headers(request.headers);
   headers.set("x-nonce", nonce);
   headers.set(CSP, csp);
+  // a robot that does not say who it is: next.config.ts (htmlLimitedBots) is not asked about it, and it would get the tags too late
+  if (!headers.get("user-agent")) headers.set("user-agent", "unknown");
   const response = NextResponse.next({ request: { headers } });
   response.headers.set(CSP, both);
+  if (underLink(request.nextUrl.pathname)) {
+    // the address itself is the secret: no other site and no other page of ours is told it, and nobody keeps the page
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("X-Robots-Tag", "noindex");
+    response.headers.set("Cache-Control", "no-store");
+  }
   return response;
 }
 

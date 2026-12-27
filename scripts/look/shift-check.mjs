@@ -67,7 +67,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 const require = createRequire(new URL("../../package.json", import.meta.url));
 import { signInAs } from "./session.mjs";
-import { HAPPY, readStack, seedFixture, stackProblem, launchChrome } from "./kit.mjs";
+import { HAPPY, hasSeenIntro, readStack, seedFixture, stackProblem, launchChrome } from "./kit.mjs";
 import { SHIFT_PAGES, bookHeightVerdict, orderedPool, parseJobs, seedTargetProblem, skeletonVerdict } from "./lib.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -199,6 +199,7 @@ async function openContext(browser, { w, h, who, view, last = {}, delay = 0, hol
     return route.fallback();
   });
   await signInAs(ctx, who);
+  await hasSeenIntro(ctx);
   await ctx.addInitScript((seen) => {
     try {
       for (const [key, value] of Object.entries(seen)) localStorage.setItem(key, value);

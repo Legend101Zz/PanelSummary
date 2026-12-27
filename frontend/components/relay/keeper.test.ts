@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OwnKeyRun } from "@/lib/api";
 import type { RelayState } from "@/lib/ownKey/relayTab";
-import { HELD_MS, READY_WITHIN_MS, relayKeeper, type RelayLine } from "./keeper";
+import { HELD_MS, READY_WITHIN_MS, relayKeeper } from "./keeper";
+import type { RelayLine } from "./relay";
 
 const RUN: OwnKeyRun = { edition_id: "a".repeat(24), book_id: "b".repeat(24) };
 const NEXT: OwnKeyRun = { edition_id: "c".repeat(24), book_id: "d".repeat(24) };

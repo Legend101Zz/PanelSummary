@@ -8,7 +8,7 @@ that the sample can be audited and made again. It only READS the source database
         --mongo-url mongodb://127.0.0.1:27270 --db bookreel_v010_final \
         --pdf <the stored PDF> --out backend/samples/andersen
 
-What it removes: absolute paths (pdf_path), and nothing else. All numbers are the measured
+What it removes: absolute paths (pdf_path), and the secret link of the book if it has one. All numbers are the measured
 values of the real v0.1 run. No model is called.
 """
 
@@ -60,7 +60,8 @@ def main() -> None:
     pdf_bytes = Path(args.pdf).read_bytes()
     assert hashlib.sha256(pdf_bytes).hexdigest() == book["pdf_hash"], "the PDF does not match the book"
 
-    book.pop("pdf_path")
+    for left_out in ("pdf_path", "share_link", "share_card"):  # a machine's path, and a secret (backend/app/links.py)
+        book.pop(left_out, None)
     sample = {
         "format": 1,
         "id": "andersen",

@@ -3,6 +3,8 @@
 // (a plus is a space, %73ignin is signin, a piece that does not decode is just some other piece),
 // but every piece that stays is written back exactly as it came: nothing is re-encoded.
 
+import { underLink } from "@/lib/shareAddress";
+
 /** Decode like URLSearchParams does for one name or value. A piece that does not decode comes back as it is. */
 function decode(piece: string): string {
   const spaced = piece.replace(/\+/g, " ");
@@ -65,8 +67,12 @@ export function dialogClosesOnPath(openedAt: string | null, pathname: string | n
   return openedAt !== null && openedAt !== pathname;
 }
 
-/** The page to come back to, kept short enough for the server: the path alone when path and query are too long, `/` when even the path is. */
+/**
+ * The page to come back to, kept short enough for the server: the path alone when path and query are too long, `/` when even the path is.
+ * From a page that a secret link opened it is the feed: that address may not go along to Google and back.
+ */
 export function nextForSignIn(pathname: string, search: string): string {
+  if (underLink(pathname)) return "/feed";
   const full = currentNext(pathname, search);
   if (full.length <= MAX_NEXT_LENGTH) return full;
   return pathname.length <= MAX_NEXT_LENGTH ? pathname : "/";

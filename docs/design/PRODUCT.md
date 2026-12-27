@@ -55,8 +55,12 @@ No image-generation model makes the art: PanelSummary's own code draws every pag
 - **Output:** manga pages with a 2:3 ratio (SVG viewBox 1000 x 1500), black and white with screentone, on paper colour #fbfaf6. The lettering uses Comic Neue and Bangers. The renderer sets the page art, and the UI must not change it.
 - **Reader and page art (out of scope):** the manga reader (`/books/{id}/read`) and the generated page SVG are out of scope for restyling. They stay as they are. Issues #53 (page size on a desktop) and #49 (page picker) change the behaviour of the reader, not its look. The reader keeps its own tokens (graphite, pencil, redpen, sheet, ink) in `frontend/app/globals.css`. The tools that read this file (impeccable) must not edit `frontend/components/reader/**`, `frontend/app/books/[id]/read/**`, `frontend/components/SvgPage.tsx` or `packages/manga-render/**`.
 - **Run states:** queued, reading the book, planning the pages, drawing the pages, complete, completed with failures (some pages could not be drawn), stopped by the user, failed, and stopped by MiniMax (usage limit, refused key, or no answer).
-- **What leaves the computer:** the book text and a PNG preview of each page while it is drawn. Both go to MiniMax (api.minimax.io) and to no other host. The model looks at the preview to check the page.
-- **Not available today:** accounts, payments and sharing; delete or rename of a book; a status check that the browser can read (the API has only /health). A built-in sample manga is a v0.2 build task (owner decision above).
+- **What leaves the computer:** the book text and a PNG preview of each page while it is drawn. Both go to MiniMax (api.minimax.io) and to no other host. The model looks at the preview to check the page. A share link gives more away: see the next line.
+- **Share links (v0.4):** anybody can send the link of a public manga, or of one page of it. For a private manga, only its maker can make a link: a secret link.
+  - Everybody who has a link can read the manga without an account. The link opens the part of the manga that it was made from.
+  - A chat app shows a picture of one page and the title beside the link, and can keep them.
+  - A secret link works until its maker turns it off, makes the manga public and then private again, or removes it. It never opens the PDF, and the manga does not show in the feed.
+- **Not available today:** payments; rename of a book; a status check that the browser can read (the API has only /health). A built-in sample manga is a v0.2 build task (owner decision above).
 - **Not in v0.2:** a public, read-only showcase of finished manga for visitors (issue #52). The visitor for the landing page is "a person who found PanelSummary on X, Instagram or a similar site, as a product they want to use" (owner, 9 October 2026).
 - **Stack:** Next.js 15 App Router and React 19. Styles use CSS Modules and one `globals.css` with CSS custom properties. Fonts are self-hosted under the SIL OFL. There is no UI library.
 - **Terms:** use one term for each concept.
@@ -70,6 +74,7 @@ No image-generation model makes the art: PanelSummary's own code draws every pag
   | section | A part of the book as the PDF's contents list shows it (a chapter or a tale). Use "section" in all copy. |
   | shelf | The list of the user's books. |
   | key point | A claim from the book that the plan tries to show. |
+  | secret link | The address that opens a private manga for everybody who has it. Do not say that it is safe, or that nobody else can see the manga. |
   | draw | Make the manga pages. This is the user's word for the whole run. The button "Generate manga" keeps its name because a test reads it. |
   | PanelSummary server | All PanelSummary processes on the owner's computer. Do not write "backend" in copy. |
   | job runner | The process that reads PDFs and runs the steps. |

@@ -6,7 +6,7 @@ import { actionErrorText, resumeRefusedText } from "@/components/book/bookLogic"
 import { classifyFailure } from "@/components/book/startCheck";
 import { blockEnds, dayOver, freeRefusal, goOnBlock, type FreeBlock } from "@/components/book/freeLogic";
 import { oneWay, waysOn, whoPays } from "@/components/book/goOn";
-import { PAIR, type KeyHere } from "@/components/relay/RelayProvider";
+import { PAIR, type KeyHere } from "@/components/relay/relay";
 import type { Lane, OwnKeyStop, WhoPays } from "@/lib/api";
 import { FREE_DAY_ENDED, FREE_NOT_WORKING, IN_LINE, OWN_KEY, PAID_AGAIN, RESUME_UNSURE, SAVED_ROW, VISITOR, failedReason, freeBlockWords, queueLine, ranOutAfter, plural, readButton, stageLine, withNextStep } from "@/lib/words";
 import { finishedShort, gettingReady, pageOneWanted, spineColour, spineState, waitsInLine, type ShelfBook, type SpineColour } from "./spine";

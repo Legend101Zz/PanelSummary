@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { canShare } from "@/components/share/ShareButton";
 import { FEATURES } from "./features";
 import { isMember, makingKnown } from "./me";
 import type { MeUser } from "./api";
@@ -14,20 +15,20 @@ describe("the words of sign-in follow what the server says about making", () => 
     expect(signInWords(null, FEATURES)).toEqual(today);
     expect(today.body).toBe("Sign in to keep your own shelf of manga.");
   });
-  it("making is open: make your own, and the free pages; Save and share are not named while they are off", () => {
-    expect(signInWords("open", { ...FEATURES, feed: false, share: false })).toEqual({
+  it("making is open: make your own, and the free pages; Save is not named while it is off", () => {
+    expect(signInWords("open", { ...FEATURES, feed: false })).toEqual({
       title: "Sign in to make your own manga",
       body: "Sign in to keep your own shelf and make your own manga.",
       free: "You get 10 free manga pages.",
     });
   });
-  it("Save and share are named only when their flags are on", () => {
-    expect(signInWords("open", { ...FEATURES, feed: true, share: false }).body).toBe("Sign in to save manga to your shelf and make your own.");
-    expect(signInWords("open", { ...FEATURES, feed: true, share: true }).body).toBe("Sign in to save manga to your shelf, share them and make your own.");
-    expect(signInWords("open", { ...FEATURES, feed: false, share: true }).body).toBe("Sign in to keep your own shelf, share your manga and make your own.");
+  it("Save is named when it is on. Share never is: a guest shares a public manga without an account", () => {
+    expect(signInWords("open", FEATURES).body).toBe("Sign in to save manga to your shelf and make your own.");
+    expect(canShare({ visibility: "public", mine: false, undrawn: false, hidden: false })).toBe(true);
+    for (const making of ["open", "owner", null] as const) for (const reason of ["save", undefined] as const) expect(JSON.stringify(signInWords(making, FEATURES, reason))).not.toMatch(/share/i);
   });
   it("a sign-in that began with Save says so, and names making and the free pages only when making is open", () => {
-    const on = { ...FEATURES, feed: true, share: false };
+    const on = { ...FEATURES, feed: true };
     for (const making of ["owner", null] as const) expect(signInWords(making, on, "save")).toEqual({ title: "Sign in to save", body: "Sign in to save manga to your shelf.", free: null });
     for (const feed of [true, false]) {
       expect(signInWords("open", { ...on, feed }, "save")).toEqual({ title: "Sign in to save", body: "Sign in to save manga to your shelf and make your own.", free: "You get 10 free manga pages." });

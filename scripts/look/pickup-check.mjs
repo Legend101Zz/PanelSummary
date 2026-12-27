@@ -18,7 +18,7 @@ import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const require = createRequire(new URL("../../package.json", import.meta.url));
-import { errorBlock, launchChrome } from "./kit.mjs";
+import { errorBlock, launchChrome, sharingIsOn } from "./kit.mjs";
 import { signInAs } from "./session.mjs";
 
 const args = process.argv.slice(2);
@@ -35,7 +35,7 @@ if (who !== "owner" && who !== "member") {
   process.exit(1);
 }
 /** What a volume picked up from the second row has after the others. */
-const LAST = who === "member" ? ["Remove from my shelf"] : [];
+const LAST = [...(sharingIsOn() ? ["Share"] : []), ...(who === "member" ? ["Remove from my shelf"] : [])];
 const WEB = process.env.LOOK_URL ?? "http://localhost:3100";
 const OUT = join(process.env.LOOK_OUT ?? join(tmpdir(), "panelsummary-look"), label) + "/";
 mkdirSync(OUT, { recursive: true });
@@ -346,7 +346,7 @@ for (const theme of ["light", "dark"]) {
         );
         check(
           second?.text === "Start from page 1" && /[?&]page=1$/.test(second.href ?? "") && third?.text === "Book page" && acts.slice(3).map((a) => a.text).join("|") === LAST.join("|"),
-          `${slug}: saved place: then "Start from page 1" (page=1), then "Book page"${LAST.length ? `, then "${LAST[0]}"` : ""} (${acts.map((a) => a.text).join(" | ")})`,
+          `${slug}: saved place: then "Start from page 1" (page=1), then "Book page"${LAST.map((a) => `, then "${a}"`).join("")} (${acts.map((a) => a.text).join(" | ")})`,
         );
         check(st.dialogs === 1 && inside(st), `${slug}: saved place: one dialog, cover inside the viewport ${JSON.stringify(st.cover)}`);
         check(st.primaries.length === 1 && st.primaries[0] === `Continue from page ${savedN}`, `${slug}: saved place: one orange control (${st.primaries.join(", ")})`);

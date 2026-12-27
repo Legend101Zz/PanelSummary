@@ -1,6 +1,6 @@
 "use client";
 
-import { useRelay } from "@/components/relay/RelayProvider";
+import { useRelay } from "@/components/relay/relay";
 import { Button, Notice, cx } from "@/components/ui";
 import { SOMEONE_ELSE } from "@/lib/words";
 import type { NoticePlacement } from "./SignInNotice";

@@ -44,7 +44,7 @@ import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { HAPPY, focusInChecks, launchChrome, lookChecks as kitLook } from "./kit.mjs";
+import { HAPPY, focusInChecks, hasSeenIntro, launchChrome, lookChecks as kitLook } from "./kit.mjs";
 
 const argv = process.argv.slice(2);
 const outAt = argv.indexOf("--out");
@@ -149,6 +149,7 @@ async function open(size, server, { path = "/feed", theme = "light", reduced = f
     }
     return route.continue();
   });
+  await hasSeenIntro(page);
   await page.addInitScript((t) => {
     localStorage.setItem("ps-theme", t);
     window.__shift = [];

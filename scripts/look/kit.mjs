@@ -1,6 +1,7 @@
 // Helpers that account-check.mjs and visitor-check.mjs share: the measuring of a screen, and the checks of a dialog.
 // Each check function returns its checks as [passed, message] pairs; the calling script feeds them to its own check().
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +19,24 @@ const CHROME_QUIET = fileURLToPath(new URL("./chrome-quiet.sh", import.meta.url)
 export function launchChrome(extra = {}, chromium = createRequire(new URL("../../package.json", import.meta.url))("playwright-core").chromium) {
   return chromium.launch({ executablePath: CHROME_QUIET, headless: true, ...extra });
 }
+
+/** Whether the site beside this script has its Share buttons: `FEATURES.share` in frontend/lib/features.ts. */
+export const sharingIsOn = () => /\bshare: true\b/.test(readFileSync(new URL("../../frontend/lib/features.ts", import.meta.url), "utf8"));
+
+/** What a browser keeps once it has shown the first-visit film, written out here on purpose: INTRO_KEY and its value in frontend/lib/intro.ts (a test holds them together). */
+export const INTRO_NOTE = ["ps-intro", "seen"];
+
+/**
+ * A browser that has been here before: no first-visit film, and no paper over the feed while the site learns who this is. For a context or a page, before its
+ * first address. Every check that opens the feed for somebody who is not signed in starts with it, or a visitor gets the film where the check looks for the
+ * feed. A check whose subject is a browser that has never been here (intro-check.mjs) does without, and says so.
+ */
+export const hasSeenIntro = (target) =>
+  target.addInitScript(([key, value]) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch {} // a page with no storage of its own (about:blank) has no feed either
+  }, INTRO_NOTE);
 
 /**
  * Around a route callback that asks the server itself (`route.fetch()`). The app asks again and again, so such a call can still be out when the
@@ -127,18 +146,18 @@ export async function lookChecks(page, scope, tag, opts = {}) {
   ];
 }
 
-/** A dialog is open: focus went in, Tab and Shift+Tab stay in. */
-export async function focusInChecks(page, tag) {
+/** A dialog is open: focus went in, Tab and Shift+Tab stay in. `tab`: the key that goes to every control; in Safari that is "Alt+Tab", unless its person has asked for all. */
+export async function focusInChecks(page, tag, { tab = "Tab" } = {}) {
   const inside = () => page.evaluate(() => !!document.activeElement?.closest("[role=dialog]"));
   const out = [[await inside(), `${tag}: focus went into the dialog`]];
   const count = await page.evaluate(() => document.querySelectorAll("[role=dialog] :is(a[href],button:not([disabled]),input:not([disabled]))").length);
   let stays = true;
   for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(tab);
     if (!(await inside())) stays = false;
   }
   for (let i = 0; i < count + 2; i++) {
-    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press(`Shift+${tab}`);
     if (!(await inside())) stays = false;
   }
   out.push([stays, `${tag}: Tab and Shift+Tab stay inside the dialog (${count} controls)`]);

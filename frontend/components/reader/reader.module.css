@@ -12,6 +12,23 @@
   background: var(--app-paper);
   color: var(--app-ink);
 }
+/* a shared page: the strip over the bars (SharedStrip) has a row of its own */
+.withStrip {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+.withStrip > .topbar {
+  grid-row: 2;
+}
+.withStrip > .body {
+  grid-row: 3;
+}
+.withStrip > .bottombar {
+  grid-row: 4;
+}
+/* and before it is known whether the strip comes, nothing is seen, so nothing moves */
+.held > * {
+  visibility: hidden;
+}
 /* The type of the bars, the drawer, the chips and the not-drawn sheet. It is set on these and not on .reader,
    so nothing new is inherited by the manga page (its shadow root keeps what it had: the page art does not change). */
 .topbar,
@@ -147,6 +164,14 @@
   line-height: 1.2;
   color: var(--app-ink2);
 }
+/* its words open under it, from the right edge */
+.share {
+  flex: none;
+  --share-problem: calc(100% + 8px) 0 auto auto;
+}
+.unseen {
+  visibility: hidden;
+}
 .tools {
   display: flex;
   align-items: center;
@@ -234,6 +259,15 @@
     min-width: 7.5em;
     font-size: 16px;
     text-align: right;
+  }
+  /* the icon alone, at the end of the row (B4ShareReaderPhone) */
+  .share {
+    --share-word: none;
+  }
+  .share button {
+    gap: 0;
+    width: 44px;
+    padding: 0;
   }
   .tools {
     justify-content: space-between;
@@ -461,6 +495,12 @@
 }
 .fatal p:focus {
   outline: none;
+}
+.fatalWays {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px 18px;
 }
 .fatal :global(.btn) {
   min-height: 48px;

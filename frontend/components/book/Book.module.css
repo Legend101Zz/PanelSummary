@@ -127,7 +127,7 @@
 /* a member's block above Keep private: who pays, what is told, Generate; or the reason in their place. Its hold is the same block, invisible */
 .freeStart, .freeStartHold { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; width: 100%; }
 .freeStart > * { max-width: 100%; }
-.freeStartHold { visibility: hidden; pointer-events: none; }
+.freeStartHold, .unseen { visibility: hidden; pointer-events: none; }
 .ctaHold { display: block; height: 56px; }
 .chooseGrid { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px; }
 .chooseLeft { flex: 1 1 400px; min-width: 0; }

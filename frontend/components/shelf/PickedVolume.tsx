@@ -27,9 +27,12 @@ import {
 } from "@/components/ui";
 import { HiddenNote } from "@/components/book/HiddenNote";
 import { KeepPrivate } from "@/components/book/KeepPrivate";
+import { anotherModalOpen } from "@/components/account/deleteAccount";
 import { sendSave } from "@/components/feed/sendSave";
-import { resumeEdition } from "@/lib/api";
-import { useRelay } from "@/components/relay/RelayProvider";
+import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { getBook, resumeEdition } from "@/lib/api";
+import { FEATURES } from "@/lib/features";
+import { useRelay } from "@/components/relay/relay";
 import { sendWith } from "@/components/relay/sendWith";
 import { useNow } from "@/lib/hooks";
 import { useMe } from "@/lib/me";
@@ -326,6 +329,40 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
   const keepPrivate = bookView(book) !== "visitor";
   const author = authorLine(book.author ?? "");
 
+  // Whether a secret link is on, for the words beside Keep private: no list says it, so the volume asks for its own book. undefined: not known (yet).
+  const [hasLink, setHasLink] = useState<boolean>();
+  const linkAsk = useRef(0);
+  const askLink = useCallback(async () => {
+    const mine = ++linkAsk.current;
+    setHasLink(undefined);
+    const now = await getBook(book.id).catch(() => null);
+    if (mine === linkAsk.current) setHasLink(now?.hasLink);
+  }, [book.id]);
+  const mayHaveLink = FEATURES.share && book.mine && !book.hidden;
+  useEffect(() => {
+    if (mayHaveLink) void askLink();
+  }, [mayHaveLink, askLink]);
+  const onShare = () => {
+    if (mayHaveLink) void askLink();
+    onVisibility?.();
+  };
+  // What Keep private says before the shelf's list does: Share beside it must not wait for that
+  const [turning, setTurning] = useState<ShelfBook["turning"]>();
+  const [kept, setKept] = useState<ShelfBook["visibility"] | null>(null); // null: what the list says
+  useEffect(() => setKept((k) => (k === book.visibility ? null : k)), [book.visibility]);
+  const shared = { ...book, visibility: kept ?? book.visibility, turning };
+  const sharable = canShare(shared);
+  /** It had Share when it was picked up: the place is held, so that nothing moves when the site owner makes a member's manga private. */
+  const [hadShare] = useState(sharable);
+  const onKept = (visibility: "public" | "private") => {
+    setKept(visibility === book.visibility ? null : visibility);
+    if (visibility === "private") {
+      linkAsk.current++; // the switch ended it: an answer from before knows nothing of that
+      setHasLink(false);
+    }
+    onVisibility?.();
+  };
+
   // what a press said is about the volume that rests: once the shelf shows it drawing, "could not confirm" is over (also when the shelf knew first)
   useClientLayoutEffect(() => {
     if (state !== "stopped" && state !== "saved") setError(null);
@@ -403,7 +440,7 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
     const wasInert = !!shell?.hasAttribute("inert");
     if (shell && !wasInert) shell.setAttribute("inert", "");
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || anotherModalOpen(document)) return; // over the volume the share menu closes first
       e.preventDefault();
       putBackRef.current();
     };
@@ -463,17 +500,21 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [actionsSig]);
 
+  /** React hands on what happens in the share menu too, though it stands beside this dialog in the page. */
+  const isHere = (e: KeyboardEvent<HTMLDivElement>) => e.currentTarget.contains(e.target as Node);
+
   /**
    * A held Enter or Space repeats: swallow the repeats, so the key that picked the volume up never presses an action. While
    * the volume flies back, no Enter or Space presses anything.
    */
   function onKeyDownCapture(e: KeyboardEvent<HTMLDivElement>) {
+    if (!isHere(e)) return;
     if (isHeldActivation(e) || (closingRef.current && (e.key === "Enter" || e.key === " "))) e.preventDefault();
   }
 
   /** Tab and Shift+Tab stay inside the dialog (and stay put while it flies back). */
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key !== "Tab") return;
+    if (e.key !== "Tab" || !isHere(e)) return;
     if (closingRef.current) {
       e.preventDefault();
       return;
@@ -645,12 +686,15 @@ export function PickedVolume({ book, spineEl, onClose, onResumed, onVisibility, 
             {state === "drawing" || state === "stopped" ? <ProgressGrid book={book} /> : null}
             {error ? <Notice tone="needs" role="alert" title={error} className={styles.notice} /> : null}
             <div className={styles.actions} data-actions="">
-              {actions.map((a, i) => actionButton(a, i))}
+              {actions.map((a, i) => (a.action === "unsave" ? null : actionButton(a, i)))}
+              {/* never the first: that is where Resume drawing is, or was */}
+              {sharable || hadShare ? <ShareButton key="share" book={shared} part={(edition?.page_one_ready ? editionId : book.feed_edition_id) ?? null} onChange={onShare} className={cx(styles.share, !sharable && styles.unseen)} /> : null}
+              {actions.map((a, i) => (a.action === "unsave" ? actionButton(a, i) : null))}
             </div>
             {!keepPrivate ? null : book.hidden ? (
               <HiddenNote book={book} line className={styles.keepPrivate} />
             ) : (
-              <KeepPrivate book={book} onChanged={onVisibility} onGone={onVisibility} className={styles.keepPrivate} />
+              <KeepPrivate book={{ ...book, hasLink: mayHaveLink && hasLink }} onChanged={onKept} onTurning={setTurning} onGone={onVisibility} className={styles.keepPrivate} />
             )}
             {/* The status line: always here (a live region must be in place before it speaks). While Resume drawing is offered, or
                 may come (holdsRoom), its room is kept (the line's words, hidden), so nothing moves when it shows and a second press

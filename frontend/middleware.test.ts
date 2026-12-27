@@ -119,3 +119,50 @@ describe("middleware on /dev", () => {
     expect(ask("/dev/components").headers.get("x-middleware-next")).toBe("1");
   });
 });
+
+describe("a page that a secret link opens", () => {
+  const LINK = "sEcret_link-0123456789abcdefghijklmnopqrstu";
+  const SECRET = { "referrer-policy": "no-referrer", "x-robots-tag": "noindex", "cache-control": "no-store" };
+  it("tells no other page where the reader comes from, and is kept by nobody, whatever is written after /s", () => {
+    for (const path of [`/s/${LINK}`, "/s/short", "/s", `/s/${LINK}/x`, `/%73/${LINK}`, `/s/${LINK}/`, "/s/"]) {
+      const { headers } = ask(path);
+      for (const [name, value] of Object.entries(SECRET)) expect(headers.get(name), `${path} ${name}`).toBe(value);
+      expect(headers.get("content-security-policy"), path).toContain("default-src 'none'");
+    }
+  });
+  it("no other page has these", () => {
+    for (const path of ["/", "/feed", "/m/0123456789abcdef01234567", "/settings"]) for (const name of Object.keys(SECRET)) expect(ask(path).headers.get(name), `${path} ${name}`).toBeNull();
+  });
+});
+
+// Next would answer an address with a slash at its end by itself, before the middleware: with the secret link in a header and in the body, and without the headers above.
+describe("a slash at the end of an address", () => {
+  it("goes away, as with Next's own rule, but not from a secret address: that page is answered as it is asked for", async () => {
+    expect(nextConfig.skipTrailingSlashRedirect).toBe(true);
+    const [rule, ...others] = await nextConfig.redirects!();
+    expect([rule.destination, "permanent" in rule && rule.permanent, others]).toEqual(["/:path", true, []]);
+    const goes = (path: string) => matches({ config: { matcher: [rule.source] }, nextConfig: {}, url: path });
+    for (const path of ["/feed/", "/m/0123456789abcdef01234567/3/", "/sx/", "/x/s/", "/fonts/x/"]) expect(goes(path), path).toBe(true);
+    for (const path of ["/s/sEcret_link-0123456789abcdefghijklmnopqrstu/", "/s/", "/s/x/y/", "/%73/x/", "/", "/feed", "/s/x"]) expect(goes(path), path).toBe(false);
+  });
+});
+
+describe("the preview tags stand in the first bytes of the page", () => {
+  it("for every reader and every robot, not only for those that Next knows", () => {
+    for (const agent of ["WhatsApp/2.23.20.0", "TelegramBot (like TwitterBot)", "Twitterbot/1.0", "facebookexternalhit/1.1 Facebot Twitterbot/1.0", "Slackbot-LinkExpanding 1.0 (+https://api.slack.com/robots)", "SomeNewRobot/1.0", "Mozilla/5.0 (iPhone)"]) {
+      expect(nextConfig.htmlLimitedBots?.test(agent), agent).toBe(true);
+    }
+  });
+  it("also for one that does not say who it is, for whom Next asks no setting", () => {
+    expect(passedOn(ask("/m/x"), "user-agent")).toBe("unknown");
+    expect(passedOn(ask("/m/x", { "user-agent": "" }), "user-agent")).toBe("unknown");
+    expect(passedOn(ask("/m/x", { "user-agent": "Some/1.0" }), "user-agent")).toBe("Some/1.0");
+  });
+});
+
+describe("Next's own service for pictures", () => {
+  it("is closed: nothing of ours uses it, and it writes the address of a picture that it can't read into the log, the secret one of a preview too", () => {
+    expect(nextConfig.images).toEqual({ unoptimized: true });
+    expect(runsOn("/_next/image?url=%2Fx.png&w=640&q=75")).toBe(true); // the answer is the page for "not found", with the policy of a page
+  });
+});

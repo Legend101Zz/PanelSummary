@@ -22,6 +22,7 @@ from app import access, hiding, saves
 from app.access import current_user
 from app.api.library import owners_of
 from app.documents import BookReport, LibraryBook, User, utcnow
+from app.links import link_of
 from app.writes import RowGone
 
 log = logging.getLogger(__name__)
@@ -57,8 +58,10 @@ async def add_report(book_id: str, reason: str, note: str) -> None:
 
 
 @router.post("/books/{book_id}/report")
-async def report_book(book_id: str, body: ReportBody, user: Optional[User] = Depends(current_user)) -> dict:
-    book = await access.book_for_read(book_id, user)
+async def report_book(
+    book_id: str, body: ReportBody, user: Optional[User] = Depends(current_user), link: Optional[str] = Depends(link_of)
+) -> dict:
+    book = await access.book_for_read(book_id, user, link)
     try:
         await add_report(str(book.id), body.reason, body.note)
     except RowGone:

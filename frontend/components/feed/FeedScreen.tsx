@@ -4,9 +4,11 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FeedItem } from "@/lib/api";
 import { useReducedMotion } from "@/lib/hooks";
-import { useMe } from "@/lib/me";
+import { isSiteOwner, useMe } from "@/lib/me";
 import { keepMark, withoutMark } from "@/lib/pendingSave";
 import { FEED } from "@/lib/words";
+import { ShareButton, canShare } from "@/components/share/ShareButton";
+import type { ShareSubject } from "@/components/share/ShareMenu";
 import { ArrowDownIcon, ArrowUpIcon, Button, IconButton, RetryIcon } from "@/components/ui";
 import { CardMenu } from "./CardMenu";
 import { FeedCard } from "./FeedCard";
@@ -23,6 +25,9 @@ import styles from "./feed.module.css";
 
 /** The address follows the card and the page after this rest. */
 const REST_MS = 300;
+
+/** A card as the share menu wants it: what is in the feed is public. `fileNames`: the person may be the site owner, who is told the name of a file where others read "Untitled book". */
+const asShared = (item: FeedItem, fileNames: boolean): ShareSubject => ({ id: item.book_id, title: item.title, title_for_others: item.title_for_others, can_edit: item.mine || fileNames, author: item.author, owner_handle: item.owner_handle, visibility: "public", mine: item.mine });
 
 /**
  * The feed: every public manga, one to a screen. The list scrolls in its own box and snaps to its slots, which are all as high as the box. The slots
@@ -102,7 +107,7 @@ export function FeedScreen() {
     const onClick = (e: MouseEvent) => {
       writeNow.current();
       const link = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
-      if (link && link.target !== "_blank" && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leaving.current = link.pathname !== window.location.pathname;
+      if (link && link.target !== "_blank" && link.protocol !== "mailto:" && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) leaving.current = link.pathname !== window.location.pathname;
     };
     // back from another site the browser may bring this page back as it was left
     const onShow = () => void (leaving.current = false);
@@ -219,6 +224,7 @@ export function FeedScreen() {
                       onChange={(saved) => keepSave(item.book_id, saved)}
                     />
                   }
+                  share={canShare({ visibility: "public", mine: item.mine }) ? <ShareButton book={asShared(item, me.status !== "ready" || isSiteOwner(me))} part={item.edition_id} page={pageOf(item)} className={styles.share} /> : null}
                   menu={item.mine ? undefined : <CardMenu bookId={item.book_id} current={i === current} onGone={() => leave(item)} />}
                   next={items[i + 1] && !isGone(items[i + 1]) ? items[i + 1] : null}
                   onNext={next}

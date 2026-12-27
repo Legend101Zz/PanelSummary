@@ -189,8 +189,8 @@ async def _install(sample_id: str, owner: User) -> dict[str, str]:
     _store_pdf(info, pdf_path)
 
     # The book: adopt the copy that is the sample (the site owner's own upload, or one with no owner), else insert.
-    # Whoever adopts it, it ends up the installer's and public.
-    not_the_packages = ("owner_id", "visibility", "hidden_at", "feed_at", "feed_edition_id")  # this site's to say
+    # Whoever adopts it, it ends up the installer's and public. These fields are this site's to say, not the package's.
+    not_the_packages = ("owner_id", "visibility", "hidden_at", "feed_at", "feed_edition_id", "share_link", "share_card")
     book_doc = _drop(data["book"], "_id", "created_at", "updated_at", "parse_job_id", *not_the_packages)
     book = await _sample_copy(info)
     if book is None:

@@ -267,6 +267,7 @@ async def _every_answer(api, book_id, edition_id) -> dict:
 
     job_id = (await _edition(edition_id)).job_id
     known = {"book_id": book_id, "edition_id": edition_id, "job_id": job_id, "sample_id": "happy-prince", "page_num": "1"}
+    known |= {"page": "1", "share_card": "none"}
     templates = [route.path for route in app.routes if isinstance(route, APIRoute) and "GET" in route.methods]
     assert {"/editions/{edition_id}", "/editions/{edition_id}/receipts", "/books", "/jobs/{job_id}"} <= set(templates)
     paths = ["/books?scope=public"]

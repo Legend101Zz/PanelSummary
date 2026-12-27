@@ -114,7 +114,7 @@ the complete v0.1 run of the same book (60 pages) it is 0.48 → 0.35.
 ## v0.4, step by step (not released yet)
 
 v0.4 is built in steps. Step 2 (sign-in, one library for each person) is live. Step 3 (free pages for members, the feed, drawing with a
-model key of one's own) is this chapter. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
+model key of one's own) comes first in this chapter, then step 4 (share links) and the first-visit film that goes live with it. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
 the prompts are the ones of before. The numbers below are about the app.
 
 | | Step 2 (2026-12-22) | Step 3 (2026-12-24) | Source |
@@ -161,6 +161,94 @@ step 3 build before the pages got their policy for scripts, not with step 2:
 - **Worse.** Every page loads more JavaScript, the reader 24% more. The server makes each page anew for each request, which takes it two to four times as long.
 - **Not measured.** The quality of a free manga of 10 pages with the real model, and any call from a browser to the real MiniMax: both are steps of
   [`docs/v0.4/STEP3-GO-LIVE.md`](v0.4/STEP3-GO-LIVE.md). Step 2's times between screens. Phones other than in a simulated size. Safari with an own key.
+
+### Step 4: share links
+
+A public manga, or one page of it, has a short link, and a private one can get a secret link. No judged run here either: the goals, the prompts and the
+page art are the ones of before.
+
+| | Step 3 (2026-12-24) | Step 4 (2026-12-25) | Source |
+|---|---|---|---|
+| Backend tests | 2,511 | 2,780 | `pytest --collect-only` |
+| Frontend tests | 3,287 in 152 files | 3,610 in 166 files | `vitest run` |
+| Agent worker, agent runtime | 331 and 143 | 331 and 143 | `vitest list` |
+| Checks of the shared pages in a real browser | — | 320, and 720 in `csp` with these pages in it | `scripts/look/share-check.mjs` and `csp-check.mjs`, their last lines |
+
+**What the browser loads for a page** (as above: gzipped, from `next build`, on the same Mac):
+
+| Page | Step 3 | Step 4 | Change |
+|---|---|---|---|
+| The shelf | 184 kB | 184 kB | 0 |
+| A book | 210 kB | 209 kB | −1 |
+| The reader | 192 kB | 191 kB | −1 |
+| Settings | 173 kB | 175 kB | +2 |
+| Add a book | 162 kB | 164 kB | +2 |
+| Welcome | 165 kB | 167 kB | +2 |
+| The PDF viewer | 158 kB | 160 kB | +2 |
+| The feed | 165 kB | 168 kB | +3 |
+| Privacy | 107 kB | 107 kB | 0 |
+| A shared page (`/m/...`, `/s/...`) | — | 191 kB | new |
+
+The share menu is not in these numbers: 5.3 kB more, loaded when somebody goes for the button.
+
+**The preview picture for a chat** (on a Mac, from the API):
+
+| | Time |
+|---|---|
+| The first one after the API started | 0.50 s |
+| Each other one that is not kept yet (the 18 pages of the built-in sample) | 0.31 to 1.02 s |
+| One that is kept | 2 to 5 ms |
+
+- **Better.** A manga can be sent to somebody who has no account. A private manga by its normal address answers a stranger like one that does not exist, to the byte.
+- **The same.** The pages of the manga and what they cost.
+- **Worse.** The Share button adds 2.4 to 2.9 kB to each page that has one. (On the shelf, the book page and the reader other changes of this step took as much or more away.)
+  The server draws pictures now: one at a time, with up to 0.6 GB of memory while it does, and it keeps up to 200 MB of them.
+- **Not measured.** What the real chat apps show, and how long the live server takes for a picture: step 6 of
+  [`docs/v0.4/STEP4-GO-LIVE.md`](v0.4/STEP4-GO-LIVE.md) looks at both, and says what to do when it is 4 s or more. Safari on a real phone (its engine, WebKit 26, was looked at on a Mac in two phone sizes).
+
+### The first-visit film
+
+Who opens the site for the first time in a browser, and is not signed in, sees 17 seconds of what it does, over the feed. No judged run: the goals, the prompts and
+the page art are the ones of before.
+
+| | Step 4 without it | With it (2026-12-25) | Source |
+|---|---|---|---|
+| Frontend tests | 3,610 in 166 files | 3,741 in 177 files | `vitest run` |
+| Backend, agent worker, agent runtime | 2,780, 331 and 143 | not touched | |
+| Checks of the film in a real browser | — | 355 in Chrome and 346 in WebKit (Safari's engine), none fails | `scripts/look/intro-check.mjs`, its last line |
+| The same on the production build | — | 341 in Chrome and 329 in WebKit; `csp` 720 and `share-check` 320; none fails | the same with `--built`; `csp-check.mjs`, `share-check.mjs` |
+| Faults put into the film on purpose | — | 14 of 14 found by the check, and 21 of 21 after the last review | by hand |
+
+**What the browser loads for a page** (as above; the three builds were made one after the other on the same Mac):
+
+| Page | Without it | With it | Change, exactly |
+|---|---|---|---|
+| The feed | 168 kB | 170 kB | +1.77 kB |
+| Settings, with "Watch the intro" | 175 kB | 176 kB | +1.38 kB |
+| A book | 209 kB | 210 kB | +0.61 kB |
+| Add a book | 164 kB | 165 kB | +0.58 kB |
+| Welcome | 167 kB | 168 kB | +0.59 kB |
+| The shelf, the reader, the PDF viewer, a shared page | 184, 191, 160, 191 kB | 184, 191, 161, 191 kB | +0.58 to 0.61 kB |
+| Privacy | 107 kB | 107 kB | +0.06 kB |
+
+The style of every page is 0.1 kB larger (the feed: 39.9 to 40.0 kB): the plain paper before the film, and one line in Settings. The film's own style is in its script.
+
+**What a first visitor loads for the film**, once, on top of the feed: **153.9 kB** (its limit is 170). Everybody else loads none of it.
+
+| Pictures | Script, with the style in it | Lettering | The example's page, fetched ahead |
+|---|---|---|---|
+| 130.1 kB | 12.5 kB | 10.0 kB | 1.4 kB |
+
+- **Better.** A new visitor is told what the site does before a stranger's manga stands there without a word. It plays by itself in 17.0 s, and one press ends it. Without motion it goes on by a button "Next".
+- **The same.** The feed loads behind the film as before. A link to a manga, a shared page and a person who is signed in get no film. Nor does anybody while making or sign-up is
+  closed: the film ends with "Add a PDF". (A visitor sees plain paper then at every visit to the feed, until the server has answered.)
+- **Worse.** The feed is 1.9 kB larger for everybody (script and style), nearly every other page 0.7 kB, and a first visit loads 154 kB more. Somebody who is signed in sees plain paper for a moment on their first
+  visit with a new browser, until the server has said who they are.
+- **When something is late or lost.** A picture or the script: the feed is there after 4 seconds at most, and the next visit tries again. The lettering: the film waits
+  1.5 seconds for it at most, and then begins in another face. The style can't be either alone, because it is in the script. That needs a policy that lets a page bring its own style
+  (`style-src 'unsafe-inline'`), which the site has already.
+- **Not measured.** A real phone and the real Safari (its engine was looked at on a Mac, in six sizes). A slow mobile network. Whether people watch it to the end:
+  the site counts no such thing.
 
 ## Details by book
 

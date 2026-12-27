@@ -47,6 +47,8 @@ import {
   segmentsFromPages,
 } from "@/components/ui";
 import { FreeReason, FreeStopNote, InLine, freeStop, freeStopTitle, stopSaysWhy, type FreeView } from "./FreePages";
+import { ShareButton, canShare } from "@/components/share/ShareButton";
+import { partToShare } from "@/components/share/partToShare";
 import { DrawsFrom, GoOnButtons, OwnCalls, OwnStopNote, WhyItPaused, ownStop, type GoOnKind, type OwnRunView } from "./OwnKeyRun";
 import { ONLY_OURS, type Ways } from "./goOn";
 import { failedStage, firstPageSeconds, pageCounts, queuedDrawKind, runningSeconds, tookSeconds } from "./bookLogic";
@@ -110,6 +112,8 @@ export interface RunPanelProps {
   ways?: Ways;
   /** The maker's Keep private row. In finished it comes right after the read button, before the run summary (B3BookFinishedPhone, B4ShareBook). */
   keepPrivate?: ReactNode;
+  /** Read the book again: the share menu made or found something. */
+  onShare?: () => void;
 }
 
 /** The pages drawn, as a picture (the tick strip) and in words. */
@@ -246,6 +250,12 @@ export function RunPanel(p: RunPanelProps) {
       ) : null}
     </>
   );
+  // under a paid button and all that can stand in its place, never at its side: it must not lie where that button was a moment ago
+  const shareUnder = canShare(p.book) ? (
+    <div className={styles.actions}>
+      <ShareButton book={p.book} part={partToShare(e, p.book)} size="sm" onChange={p.onShare} className={styles.keepSize} />
+    </div>
+  ) : null;
   const placeHint = p.readHint && p.canRead ? <p className={styles.soft}>{p.readHint}</p> : null;
   // a free manga that cannot go on now: the reason stands where its paid button would be
   const why = free && block ? <FreeReason block={block} view={free} drawn={drawn} /> : null;
@@ -462,6 +472,7 @@ export function RunPanel(p: RunPanelProps) {
         {p.narrow ? progress : actions}
         {actionNotice}
         {placeHint}
+        {shareUnder}
       </>
     );
   }
@@ -570,12 +581,20 @@ export function RunPanel(p: RunPanelProps) {
     <>
       {partialNote}
       {/* a phone: the read button is in the bottom bar (the orange main action there); Retry failed pages stays here */}
-      {state === "partial" ? goOn("retry", null, readHere) : readHere ? <div className={styles.actions}>{readHere}</div> : null}
+      {state === "partial" ? (
+        goOn("retry", null, readHere)
+      ) : readHere || canShare(p.book) ? (
+        <div className={styles.actions}>
+          {readHere}
+          {canShare(p.book) ? <ShareButton book={p.book} part={partToShare(e, p.book)} size="lg" onChange={p.onShare} /> : null}
+        </div>
+      ) : null}
       {/* finished has no paid button of its own: the reason is here only as the answer to Draw this page again */}
       {state === "partial" || free?.said ? why : null}
       {footnote}
       {actionNotice}
       {placeHint}
+      {state === "partial" ? shareUnder : null}
       {/* after the line that belongs to "Continue from page N" (the place hint), before the run summary */}
       {state === "finished" ? p.keepPrivate : null}
       <Summary edition={e} total={total} preflight={p.resultPreflight} pending={!!p.resultPending} scope={scope} free={!!free} own={!!own} />

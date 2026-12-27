@@ -1,0 +1,132 @@
+/* The share menu (B4ShareBook, B4ShareReader, B4SharePrivate and their phone frames), in the wide dialog of Modal.module.css. */
+.head { flex: none; padding: 15px 80px 12px 0; border-bottom: var(--app-border) solid var(--app-line); }
+/* the arrow is in none of our fonts, so it does not wait for the one of the numbers and then move */
+.label span { font-family: system-ui, sans-serif; }
+.body {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px 24px 22px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scroll-padding: 18px;
+  /* a shade on the lower edge while there is more below it (as in Modal.module.css) */
+  background:
+    linear-gradient(transparent, var(--app-card) 40%) left bottom / 100% 56px no-repeat local,
+    linear-gradient(transparent, var(--app-scrim)) left bottom / 100% 28px no-repeat scroll,
+    var(--app-card);
+  font-size: 16px;
+  line-height: 1.45;
+}
+.body > * { flex: none; }
+.body p { margin: 0; }
+
+/* "This manga is private." */
+.note { display: flex; align-items: flex-start; gap: 14px; padding: 12px 16px; border: var(--app-border) solid var(--app-line); border-radius: var(--app-radius); background: var(--app-sky-soft); }
+.note svg { flex: none; }
+
+/* ---- how the link looks in a chat ---- */
+.preview { width: 360px; max-width: 100%; margin: 0; box-sizing: border-box; border: 2px solid var(--app-line); border-radius: 10px; overflow: hidden; background: var(--app-paper); }
+.picture { position: relative; aspect-ratio: 1200 / 630; overflow: hidden; }
+.picture .fill { position: absolute; inset: 0; width: 100%; height: 100%; }
+.picture img.fill { display: block; opacity: 0; }
+.picture img.fill[data-here] { opacity: 1; }
+.body .noPicture { position: absolute; inset: 0; display: grid; place-content: center; padding: 0 20px; text-align: center; font-weight: 700; }
+.preview figcaption { padding: 10px 12px 12px; border-top: 2px solid var(--app-line); font-size: 14px; }
+/* one line, so that a page number in it moves nothing under it; the name gives way, the number stays */
+.tagTitle { display: flex; font-size: 16px; font-weight: 700; white-space: nowrap; }
+.tagTitle span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tagLine { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.host { overflow: hidden; color: var(--app-ink2); text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- the whole manga, or the page on the screen ---- */
+.choices { display: flex; flex-wrap: wrap; gap: 10px; }
+.choice {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 16px;
+  box-sizing: border-box;
+  border: var(--app-border) solid var(--app-line);
+  border-radius: var(--app-radius);
+  background: var(--app-card);
+  color: var(--app-ink);
+  font-weight: 700;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.choice:has(input:checked) { background: var(--app-ink); color: var(--app-paper); }
+.choice:has(input:focus-visible) { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+
+/* ---- the link, and copying it ---- */
+.linkRow { position: relative; display: flex; flex-wrap: wrap; gap: 10px; }
+.field { flex: 1 1 220px; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); border-radius: var(--app-radius); background: var(--app-paper); }
+.field svg { flex: none; }
+.field input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-overflow: ellipsis; }
+.field input:focus { outline: none; }
+.field:focus-within { outline: 3px solid var(--app-focus); outline-offset: 3px; }
+.copy { position: relative; }
+.copy > button { min-height: 52px; }
+.words { display: grid; }
+.words > * { grid-area: 1 / 1; }
+.words > [data-off] { visibility: hidden; }
+/* over the edge of the button: it is decoration, and takes no press */
+.burst { position: absolute; z-index: 2; right: -14px; top: -46px; pointer-events: none; }
+/* over what stands above the row: nothing moves, and what is under it can still be pressed */
+.refused { position: absolute; z-index: 3; inset: auto 0 calc(100% + 8px); padding: 8px 12px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); border-radius: var(--app-radius); background: var(--app-warn-bg); font-weight: 700; line-height: 1.3; pointer-events: none; }
+
+/* ---- the places it can be sent to ---- */
+.places { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+.place { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 64px; min-height: 72px; padding: 4px 0 2px; box-sizing: border-box; border: 0; border-radius: var(--app-radius); background: none; color: var(--app-ink); font: 700 14px/1.3 var(--app-font-ui); text-decoration: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.place:focus-visible { outline: 3px solid var(--app-focus); outline-offset: 1px; }
+.ring { display: flex; align-items: center; justify-content: center; width: 52px; height: 52px; box-sizing: border-box; border: var(--app-border) solid var(--app-line); border-radius: 50%; background: var(--app-card); box-shadow: 3px 3px 0 var(--app-shadow); }
+.place:active .ring { box-shadow: none; transform: translate(3px, 3px); }
+.where { display: flex; align-items: center; gap: 8px; color: var(--app-ink2); }
+.where svg { flex: none; }
+
+/* ---- the secret link: its part keeps its room in every state ---- */
+.room { display: grid; }
+.room > * { grid-area: 1 / 1; min-width: 0; }
+.part, .going { display: flex; flex-direction: column; gap: 16px; }
+.going[inert] { opacity: 0.45; }
+.reserve { visibility: hidden; }
+.make { align-self: start; display: flex; flex-direction: column; align-items: flex-start; gap: 14px; }
+.asking { height: 56px; }
+.unknown { font-weight: 700; }
+.line { display: grid; color: var(--app-ink2); }
+.line > * { grid-area: 1 / 1; }
+.line > [data-off] { visibility: hidden; }
+.line > [role="alert"] { color: var(--app-ink); font-weight: 700; }
+.off { display: flex; flex-direction: column; gap: 4px; padding-top: 12px; border-top: 2px dotted var(--app-ink2); }
+.offRow { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; min-height: 48px; }
+
+@media (max-width: 820px) {
+  .head { padding: 29px 72px 14px 0; }
+  .label.label { font-size: 18px !important; }
+  .body { gap: 14px; padding: 14px 16px calc(22px + env(safe-area-inset-bottom, 0px)); }
+  .preview { width: 310px; }
+  .places { gap: 6px 2px; }
+}
+/* a phone, and the narrow column of a turned one */
+@media (max-width: 560px), (max-height: 480px) and (min-width: 600px) {
+  .copy, .make > button { width: 100%; }
+  .make { align-items: stretch; }
+  .burst { right: -6px; }
+}
+/* a turned phone: the picture stands beside the link, or "Copy link" would be under the fold */
+@media (max-height: 480px) and (min-width: 600px) {
+  .body { display: grid; grid-template-columns: 200px minmax(0, 1fr); align-items: start; }
+  .body > * { grid-column: 2; }
+  .body > .preview { grid-area: 1 / 1 / span 3; width: auto; }
+  /* the words that there is nothing to share any more: no picture is beside them */
+  .body > .note:last-child { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .picture img.fill { transition: opacity 160ms linear; }
+}

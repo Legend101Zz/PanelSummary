@@ -9,6 +9,10 @@ child that has used much of it is replaced as well: no PDF pays for the ones bef
 One thread talks to the child, one call after the other, and waits with the interpreter lock free. The child starts with
 the first call. It ends with this process.
 
+The pictures beside shared links (``app/cards.py``) are drawn from what members made, too. They have a child, a line and limits
+of their own (``CARDS``), so that neither kind of work waits for the other. What is said here of a PDF is said of a card as well,
+the names of the errors included.
+
 This is a limit and no sandbox. The child runs as the same user and may read and write what this process may, and this
 process unpickles what the child answers: a PDF that can take PyMuPDF over can take the service over.
 """
@@ -27,6 +31,7 @@ import threading
 import time
 from collections import deque
 from concurrent.futures import Future
+from dataclasses import dataclass
 from multiprocessing.connection import Pipe
 from typing import Any, Callable, Iterator, Optional, TypeVar
 
@@ -45,6 +50,29 @@ MAX_ANSWER_MB = 64
 MAX_WAITING = 40
 START_LIMIT_S = 10
 
+
+@dataclass(frozen=True)
+class Limits:
+    """What one kind of work may take."""
+
+    name: str  # of its process, in the log
+    memory_mb: int
+    retire_above_mb: int
+    answer_mb: int
+    waiting: int
+
+
+# A child of the cards is replaced early: the library that draws them ends the process when it finds no memory, so there is no
+# second try, and the page would be blamed for what the ones before it have used. A real page takes a new child to 257 MB at most
+# (measured with the 18 of the sample).
+CARDS = Limits(name="card", memory_mb=600, retire_above_mb=150, answer_mb=8, waiting=10)
+
+
+def _of_pdfs() -> Limits:
+    """The constants above."""
+    return Limits("PDF", MEMORY_LIMIT_MB, RETIRE_ABOVE_MB, MAX_ANSWER_MB, MAX_WAITING)
+
+
 # All the child gets of the environment: where programs, Python's own library and temporary files are, and the locale.
 # No key, no database address, no owner's address.
 _ENVIRONMENT = ("PATH", "LD_LIBRARY_PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE")
@@ -52,6 +80,10 @@ _ENVIRONMENT = ("PATH", "LD_LIBRARY_PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE
 
 class PdfTooHeavy(Exception):
     """The PDF took more than its time or its memory, what came out of it is too large, or the process died of it."""
+
+
+class PdfTooSlow(PdfTooHeavy):
+    """More than its time, by the clock: a server that has much to do makes every PDF slow."""
 
 
 class _OutOfMemory(PdfTooHeavy):
@@ -63,8 +95,12 @@ class PdfProcessDied(PdfTooHeavy):
     limit of ours: perhaps for this PDF, perhaps not."""
 
 
+class PdfProcessKilled(PdfProcessDied):
+    """By another's hand for sure: a process that crashes does not end like this."""
+
+
 class PdfBusy(Exception):
-    """Not now: ``MAX_WAITING`` calls are waiting already, or this process is being stopped."""
+    """Not now: as many calls as may wait are waiting already, or this process is being stopped."""
 
 
 class PdfProcessDown(RuntimeError):
@@ -78,26 +114,27 @@ async def in_pdf_process(function: Callable[..., T], *args: Any, limit_s: float)
     The function is found by its name, so it belongs to a module, and that module should load little: no web app, no
     database, no settings. A caller that is cancelled takes its call along: out of the line if it still waits, and with
     the child if it runs."""
-    call = _Call(pickle.dumps((function, args, limit_s)), limit_s)
-    _LINE.join(call)
-    try:
-        return await asyncio.wrap_future(call.answer)
-    except asyncio.CancelledError:
-        _LINE.leave(call)
-        raise
+    return await _LINE.do(function, args, limit_s)
+
+
+async def in_card_process(function: Callable[..., T], *args: Any, limit_s: float) -> T:
+    """The same in the process of the cards."""
+    return await _CARD_LINE.do(function, args, limit_s)
 
 
 def stop() -> None:
-    """End the child now, refuse the calls that run or wait, and from now on every new one."""
-    _LINE.stop()
+    """End the children now, refuse the calls that run or wait, and from now on every new one."""
+    for line in (_LINE, _CARD_LINE):
+        line.stop()
 
 
 @contextlib.contextmanager
 def stopped_with_the_service() -> Iterator[None]:
-    """Around the work of the API and of the runner: the child ends when the service does, and already when it is told to
+    """Around the work of the API and of the runner: the children end when the service does, and already when it is told to
     (SIGTERM). The web server lets open requests finish first, and one of them may wait for a heavy page, or be about to
     ask for one."""
-    _LINE.reopen()
+    for line in (_LINE, _CARD_LINE):
+        line.reopen()
     before = signal.getsignal(signal.SIGTERM)
 
     def stop_first(signum: int, frame: Any) -> None:
@@ -127,7 +164,8 @@ class _Call:
 
 
 class _Child:
-    def __init__(self) -> None:
+    def __init__(self, limits: Optional[Limits] = None) -> None:
+        limits = limits or _of_pdfs()
         self.killed = False
         self.used = False  # it has answered a call
         self.most_mb = 0  # the most memory it has held, as it said with its last answer
@@ -136,7 +174,7 @@ class _Child:
             # Not multiprocessing's own way to start one: that runs this process's main module again (the runner), and
             # adds a second helper process.
             self.process = subprocess.Popen(
-                [sys.executable, "-m", "app.pdf_child", str(its_end.fileno()), str(MEMORY_LIMIT_MB), str(MAX_ANSWER_MB)],
+                [sys.executable, "-m", "app.pdf_child", str(its_end.fileno()), str(limits.memory_mb), str(limits.answer_mb)],
                 pass_fds=[its_end.fileno()],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,  # PyMuPDF prints what it finds wrong with a PDF
@@ -164,9 +202,11 @@ class _Child:
 
 
 class _Line:
-    """The calls that wait, the one that runs, the thread that takes them in turn, and the child."""
+    """The calls that wait, the one that runs, the thread that takes them in turn, and the child. For PDFs, unless another kind
+    of work is named."""
 
-    def __init__(self) -> None:
+    def __init__(self, other: Optional[Limits] = None) -> None:
+        self._other = other
         self._changed = threading.Condition()  # held to change any of these
         self._waiting: deque[_Call] = deque()
         self._running: Optional[_Call] = None
@@ -176,14 +216,27 @@ class _Line:
         self._told_no_limit = False
         self._told_no_count = False
 
+    @property
+    def limits(self) -> Limits:
+        return self._other or _of_pdfs()
+
+    async def do(self, function: Callable[..., T], args: tuple, limit_s: float) -> T:
+        call = _Call(pickle.dumps((function, args, limit_s)), limit_s)
+        self.join(call)
+        try:
+            return await asyncio.wrap_future(call.answer)
+        except asyncio.CancelledError:
+            self.leave(call)
+            raise
+
     # --- called from any thread ---
 
     def join(self, call: _Call) -> None:
         with self._changed:
-            if len(self._waiting) >= MAX_WAITING:
+            if len(self._waiting) >= self.limits.waiting:
                 raise PdfBusy("too many calls are waiting")
             if self._thread is None:
-                thread = threading.Thread(target=self._work, name="pdf-process", daemon=True)
+                thread = threading.Thread(target=self._work, name=f"{self.limits.name.lower()}-process", daemon=True)
                 thread.start()
                 self._thread = thread
             self._waiting.append(call)
@@ -254,9 +307,9 @@ class _Line:
 
     def _retire(self) -> None:
         child = self._child
-        if child is None or child.most_mb <= RETIRE_ABOVE_MB:
+        if child is None or child.most_mb <= self.limits.retire_above_mb:
             return
-        logger.info("the PDF process is replaced: it has used %d MB", child.most_mb)
+        logger.info("the %s process is replaced: it has used %d MB", self.limits.name, child.most_mb)
         child.kill()
         child.close()
         with self._changed:
@@ -281,38 +334,40 @@ class _Line:
         kind = value = most_mb = None
         with self._time_limit(child, limit_s) as over_time, contextlib.suppress(EOFError, OSError):
             child.pipe.send_bytes(call.work)
-            kind, value = pickle.loads(child.pipe.recv_bytes(MAX_ANSWER_MB * 1024 * 1024))
+            kind, value = pickle.loads(child.pipe.recv_bytes(self.limits.answer_mb * 1024 * 1024))
             most_mb = pickle.loads(child.pipe.recv_bytes(1024))
             child.used, child.most_mb = True, most_mb
         if kind in ("done", "error") and most_mb is None:
             child.kill()  # it has answered and is ending: while it does, it still looks usable to the next call
         if most_mb == 0 and not self._told_no_count:
             self._told_no_count = True
-            logger.warning("the memory of the PDF process cannot be counted: it is not replaced when it has used a lot")
+            logger.warning(
+                "the memory of the %s process cannot be counted: it is not replaced when it has used a lot", self.limits.name
+            )
         if kind == "done":
             return value
         if kind == "error":
             raise value
-        why = None  # the child is gone, nobody here knows why
+        why, error = None, PdfTooHeavy  # the child is gone, nobody here knows why
         if kind == "no memory":
-            why = f"over its memory limit of {MEMORY_LIMIT_MB} MB"
+            why, error = f"over its memory limit of {self.limits.memory_mb} MB", _OutOfMemory
         elif over_time():
+            error = PdfTooSlow
             why = f"over its time limit of {call.limit_s:g} s"
         elif kind == "too large" or not child.pipe.readable:  # the pipe reads no more after a too large answer
-            why = f"its answer is over {MAX_ANSWER_MB} MB"
+            why = f"its answer is over {self.limits.answer_mb} MB"
         if why is not None:
             child.kill()
-        too_heavy = _OutOfMemory if kind == "no memory" else PdfTooHeavy
-        raise self._lost(child, call, why, time.monotonic() - begun, too_heavy)
+        raise self._lost(child, call, why, time.monotonic() - begun, error)
 
     def _new_child(self, call: _Call) -> _Child:
         if self._child is not None:
             self._child.close()
         try:
-            child = _Child()
+            child = _Child(self._other) if self._other else _Child()
         except OSError as error:
-            logger.error("the PDF process could not be started: %s", error)
-            raise PdfProcessDown("The PDF process did not start.") from error
+            logger.error("the %s process could not be started: %s", self.limits.name, error)
+            raise PdfProcessDown(f"The {self.limits.name} process did not start.") from error
         with self._changed:
             self._child = child
             if call.ended:  # meanwhile, when there was no child to end
@@ -323,10 +378,10 @@ class _Line:
             limited = pickle.loads(child.pipe.recv_bytes(1024))
         if limited is None:
             lost = self._lost(child, call, "it did not start", time.monotonic() - begun)
-            raise lost if isinstance(lost, PdfBusy) else PdfProcessDown("The PDF process did not start.")
+            raise lost if isinstance(lost, PdfBusy) else PdfProcessDown(f"The {self.limits.name} process did not start.")
         if not limited and not self._told_no_limit:
             self._told_no_limit = True
-            logger.warning("this system does not limit the memory of the PDF process")
+            logger.warning("this system does not limit the memory of the %s process", self.limits.name)
         return child
 
     @contextlib.contextmanager
@@ -369,10 +424,13 @@ class _Line:
                 call.ended = "the service stops"
                 self._refuse_waiting()
         said = call.ended or why or f"it died (exit status {status})"
-        logger.warning("the PDF process was ended after %.1f s: %s", seconds, said)
+        logger.warning("the %s process was ended after %.1f s: %s", self.limits.name, seconds, said)
         if call.ended:
             return PdfBusy(said)
-        return error(said) if why else PdfProcessDied(said)
+        if why:
+            return error(said)
+        return PdfProcessKilled(said) if status == -signal.SIGKILL and not child.killed else PdfProcessDied(said)
 
 
 _LINE = _Line()
+_CARD_LINE = _Line(CARDS)

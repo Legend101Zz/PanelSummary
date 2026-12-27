@@ -24,17 +24,19 @@ export interface FinProps {
   feedHref: string;
   /** Save, on somebody else's manga that can be saved. */
   save?: ReactNode;
+  /** Share, on the reader's own manga. Somebody else's has it in the bar, as every page of the reader has. */
+  share?: ReactNode;
   /** Who made the book, as the server says it for this reader. Null until the book is known. */
   madeBy?: { mine: boolean; owner_handle: string | null } | null;
 }
 
 /**
  * The end of a finished manga (design B, B3ReaderEnd and "FIN on your own manga"): the last page beside the word FIN, the line,
- * and the way on. Share waits for a later step. No paid control lives here.
+ * and the way on. No paid control lives here.
  * It fills the reading area and sits over the page, which stays where it was. A screen reader hears the heading:
  * focus moves to it when FIN opens (it is not a button, so nothing can be pressed by mistake).
  */
-export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, feedHref, save, madeBy = null }: FinProps) {
+export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, feedHref, save, share, madeBy = null }: FinProps) {
   // the last page of the plan, drawn or not
   const lastPage = pages + missing;
   const signedIn = useSignedIn();
@@ -70,9 +72,12 @@ export function Fin({ title, pages, missing, lastPageSvg, bookHref, nextHref, fe
               {save}
             </>
           ) : (
-            <Button variant="primary" size="lg" href={bookHref} prefetch={false} iconStart={<BookIcon size={22} />} className={styles.main}>
-              Book page
-            </Button>
+            <>
+              <Button variant="primary" size="lg" href={bookHref} prefetch={false} iconStart={<BookIcon size={22} />} className={styles.main}>
+                Book page
+              </Button>
+              {share}
+            </>
           )}
         </div>
         <Button variant="quiet" size="sm" href={others ? feedHref : "/shelf"} prefetch={false} iconStart={others ? <FeedIcon size={20} /> : <ShelfIcon size={20} />} className={styles.shelf}>

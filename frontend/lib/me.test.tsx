@@ -184,6 +184,17 @@ describe("reportMe", () => {
     expect(set).toHaveBeenCalledTimes(1);
   });
 
+  it("a signed-in person's browser gets the note of the first-visit film, so that signing out does not start it. A guest's does not", () => {
+    const store = memory();
+    vi.stubGlobal("window", { localStorage: store });
+    for (const answer of [state({}), state({ status: "offline" })]) {
+      reportMe(vi.fn())(answer);
+      expect(store.data["ps-intro"]).toBeUndefined();
+    }
+    reportMe(vi.fn())(state({ user: { ...owner, role: "member" } }));
+    expect(store.data["ps-intro"]).toBe("seen");
+  });
+
   it("storage that throws does not stop the answer reaching the page", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {

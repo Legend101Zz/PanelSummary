@@ -14,6 +14,8 @@ const PAGE_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "H
 
 export interface CardMenuProps {
   bookId: string;
+  /** The secret link that this person reads it with. */
+  link?: string;
   /** false: a card that only waits beside the one on the screen. Its menu closes. */
   current?: boolean;
   /** The server says that the manga is not there (any more), and the person has read that. */
@@ -24,7 +26,7 @@ export interface CardMenuProps {
  * "More about this manga", on somebody else's manga: the way to report it, for a guest too. Where the menu opens is for the place to say
  * (CardMenu.module.css), because a card cuts off what stands outside it.
  */
-export function CardMenu({ bookId, current = true, onGone }: CardMenuProps) {
+export function CardMenu({ bookId, link, current = true, onGone }: CardMenuProps) {
   const root = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const [wanted, setWanted] = useState(false);
@@ -93,6 +95,7 @@ export function CardMenu({ bookId, current = true, onGone }: CardMenuProps) {
             <ReportDialog
               key={report.nth}
               bookId={bookId}
+              link={link}
               onClose={(gone) => {
                 setReport((r) => ({ ...r, open: false }));
                 if (gone) onGone();
