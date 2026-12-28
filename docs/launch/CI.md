@@ -23,7 +23,7 @@ a 20-minute timeout, `own-key proof` one of 15 minutes.
 | `frontend (tsc + build)` | Node 22.19.0, `npm ci`, `npx tsc --noEmit`, `npm test` (the `vitest run` script), `npm run build` in `frontend/`. The tests include the token checks in `frontend/lib/tokens.test.ts`. Then the Content Security Policy of that build, in the runner's own Chrome: `node scripts/look/csp-check.mjs --only headers,strangers`. The script answers for the API and for MiniMax itself, so no provider is asked. |
 | `own-key proof` | Python 3.12, Node 22.19.0 and a `mongo:7` service. It draws mangas with the real API, runner and worker and a fake provider, and searches what the proof can see of what they received and wrote for a key. First one manga on the site's key and one on a person's own key, and it compares the two (`--mode both`). Then four in which something goes wrong on a person's own key (`--mode own-key --story all`). Then with planted faults, six on an own key and four on the site's key (`--plant all`): each must be found. What it cannot see is listed in [`scripts/own-key-proof/README.md`](../../scripts/own-key-proof/README.md). |
 
-To get the same result on your Mac, use the commands in the "Verify" section of `README.md`.
+To get the same result on your Mac, use the commands in the "Verify" section of `docs/DEVELOPMENT.md`.
 
 ## live-journey.yml: the live lane (real MiniMax spend)
 

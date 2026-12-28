@@ -32,29 +32,35 @@ with the release before it. It shows what got better, what got worse and what wa
 
 ## The releases at a glance
 
-| | Run 8 (Sept. 2026, before v0.1) | v0.1.0 (2026-10-09) | v0.2.0 (2026-10-10) | v0.3.0 (2026-10-14) |
-|---|---|---|---|---|
-| Goal of the release | the rebuilt pipeline | one path from a PDF to a manga; a run card that tells the truth | a new app; draw part of a book; better pages | better pages on books nobody tuned on |
-| **68-page tuning book** (the same book in every release) | | | | |
-| Mean (1–5) | 3.47 | 3.54 | 3.55 | 3.54 |
-| Pages at the strict bar | 7 of 46 | 12 of 60 | **20 of 61** | 9 of 61 |
-| Pages accepted | 46 judged | 60 of 60 | 60 of 61 | **61 of 61** |
-| First page | 30 min ¹ | 5.0 min | 4.9 min | 4.9 min |
-| All pages | 48.5 min ¹ | 15.6 min | 14.7 min | **13.1 min** |
-| Cost (estimate) | $1.65 | $1.72 | $1.88 | $1.98 |
-| Tokens per page | — | 176k | 199k | 206k |
-| **Fiction nobody tuned on** | | | | |
-| *Just So Stories*, mean (runs) | — | 3.38 (1) | 3.42 (3) | 3.46 (1) ² |
-| Two sealed fiction books, mean (runs) | — | not run | 3.45 (4) ³ | **3.51** (3) |
-| Key prop not drawn (sealed fiction) | — | — | 0.76 | **0.58** |
-| Wrong setting (sealed fiction) | — | — | 0.19 | **0.13** |
-| Key figure a speck or cropped (sealed fiction) | — | — | 0.69 | 0.70 |
-| **Final journey** (a book through the real UI, fresh database) | — | Andersen tales: 18 of 18 pages, first page 3.8 min, mean 3.53 | *Just So Stories*: 29 of 29, first page 1.7 min, mean 3.40 | *Jataka Tales* (sealed): 28 of 28 after a provider stop and one resume, first page 4.9 min, mean 3.54 |
-| Live spend for the build (estimate) | — | $11.61 (cap $25) | $9.4 (cap $50) | $17.77 (cap $50) |
+| | Run 8 (Sept. 2026, before v0.1) | v0.1.0 (2026-10-09) | v0.2.0 (2026-10-10) | v0.3.0 (2026-10-14) | v0.4.0 (2026-12-28) |
+|---|---|---|---|---|---|
+| Goal of the release | the rebuilt pipeline | one path from a PDF to a manga; a run card that tells the truth | a new app; draw part of a book; better pages | better pages on books nobody tuned on | a site: accounts, a feed, own keys, sharing |
+| **68-page tuning book** (the same book in every release) | | | | | |
+| Mean (1–5) | 3.47 | 3.54 | 3.55 | 3.54 | as v0.3 ⁷ |
+| Pages at the strict bar | 7 of 46 | 12 of 60 | **20 of 61** | 9 of 61 | as v0.3 ⁷ |
+| Pages accepted | 46 judged | 60 of 60 | 60 of 61 | **61 of 61** | as v0.3 ⁷ |
+| First page | 30 min ¹ | 5.0 min | 4.9 min | 4.9 min | as v0.3 ⁷ |
+| All pages | 48.5 min ¹ | 15.6 min | 14.7 min | **13.1 min** | as v0.3 ⁷ |
+| Cost (estimate) | $1.65 | $1.72 | $1.88 | $1.98 | as v0.3 ⁷ |
+| Tokens per page | — | 176k | 199k | 206k | as v0.3 ⁷ |
+| **Fiction nobody tuned on** | | | | | |
+| *Just So Stories*, mean (runs) | — | 3.38 (1) | 3.42 (3) | 3.46 (1) ² | as v0.3 ⁷ |
+| Two sealed fiction books, mean (runs) | — | not run | 3.45 (4) ³ | **3.51** (3) | as v0.3 ⁷ |
+| Key prop not drawn (sealed fiction) | — | — | 0.76 | **0.58** | as v0.3 ⁷ |
+| Wrong setting (sealed fiction) | — | — | 0.19 | **0.13** | as v0.3 ⁷ |
+| Key figure a speck or cropped (sealed fiction) | — | — | 0.69 | 0.70 | as v0.3 ⁷ |
+| **Final journey** (a book through the real UI, fresh database) | — | Andersen tales: 18 of 18 pages, first page 3.8 min, mean 3.53 | *Just So Stories*: 29 of 29, first page 1.7 min, mean 3.40 | *Jataka Tales* (sealed): 28 of 28 after a provider stop and one resume, first page 4.9 min, mean 3.54 | none with the site's model |
+| Live spend for the build (estimate) | — | $11.61 (cap $25) | $9.4 (cap $50) | $17.77 (cap $50) | $0.51 ⁷ |
+| **The app** | | | | | |
+| Automatic tests, all parts | — | — | — | 1,621 | **8,036** |
+| JavaScript for the first load of the reader | — | — | — | **132 kB** | 191 kB |
 
 ¹ From the v0.1 release notes; that run used other models (MiniMax-M3) and another clock.
 ² In v0.3 this book was the diagnosis book for issue #81, so it is not unseen for v0.3.
 ³ v0.2.0 was run on the sealed books during v0.3, with the tag `v0.2.0`.
+⁷ No judged run was made for v0.4: the renderer (`packages/manga-render/src`), the goals and the writing instructions (`goals` and `skills` in `apps/agent-worker/src`) have no
+changed line since `v0.3.0`, and the model and its settings are the same. One guard is new (`hard-candidates.ts`): it refuses answers that no page could be drawn from. Its limits are
+about twice the most in the saved answers of real runs, so it should not touch a normal page. The $0.51 is for three tests of the free pages and of own keys, with Claude Haiku in the place of MiniMax.
 
 ## What got better, release by release
 
@@ -111,10 +117,50 @@ the complete v0.1 run of the same book (60 pages) it is 0.48 → 0.35.
 - **Not measured** (the token plan stopped the runs): *Self-Reliance*, the private Cheese PDF, and the second runs of
   *Indian Why Stories* and *On a Piece of Chalk* (#126).
 
-## v0.4, step by step (not released yet)
+### v0.4.0, against v0.3.0
 
-v0.4 is built in steps. Step 2 (sign-in, one library for each person) is live. Step 3 (free pages for members, the feed, drawing with a
-model key of one's own) comes first in this chapter, then step 4 (share links) and the first-visit film that goes live with it. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
+**The pages of a manga: nothing changed, and nothing was measured again** (note ⁷ above). The numbers here are about the app.
+
+| | v0.3.0 | v0.4.0 | Source |
+|---|---|---|---|
+| Backend tests | 130 | 2,781 (13 of them skipped) | CI on the merge into `main` (runs 38639750417 and 52152754008) |
+| Frontend tests | 155 in 14 files | 3,741 in 177 files | the same |
+| Agent worker | 265 | 332 | the same |
+| Agent runtime | 32 | 143 | the same |
+| Renderer | 1,039 | 1,039 | the same |
+| **All tests** | **1,621** | **8,036** | |
+| A scan of 308 pages with a text layer is read in | 540 s | about 1 s | the reader of PDFs before and after #166; the old one is that of v0.3.0 |
+
+**What the browser loads for a page** (JavaScript for the first load, gzipped, from `next build` on the same Mac):
+
+| Page | v0.3.0 | v0.4.0 | Change |
+|---|---|---|---|
+| The shelf (`/` in v0.3, `/shelf` now) | 140 kB | 184 kB | +31% |
+| A book | 148 kB | 210 kB | +42% |
+| The reader | 132 kB | 191 kB | +45% |
+| The PDF viewer | 133 kB | 161 kB | +21% |
+| Settings | 133 kB | 176 kB | +32% |
+| Add a book | 136 kB | 165 kB | +21% |
+| Welcome | 139 kB | 168 kB | +21% |
+| The feed, a shared page | — | 170 kB, 191 kB | new |
+
+**On the live server** (28 December 2026):
+
+| | Measured |
+|---|---|
+| The picture beside a link, five pages of the sample | 1.0 to 2.8 s (4 s is the limit in the go-live guide; a Mac takes 0.3 to 1.0 s) |
+| 60 shared pages, 12 at a time | each has its title and its picture's address |
+| The site is away while a new version starts | about 3 s (25 December) and 2 s (28 December) |
+
+- **Better.** Other people can use it: accounts, a feed, a shelf, free pages, own keys, share links. Five times as many tests. A scan is read at once. Next.js 15.5.29 closes CVE-2025-55182.
+- **Worse.** Every page of the app loads 21 to 45% more JavaScript. The server makes each page anew for each request (13 to 22 ms on a Mac; one that is ready from the build takes 5 to 6).
+- **The same.** The art, the time and the cost of a manga.
+- **Not measured.** A free manga of 10 pages with MiniMax, and a real MiniMax call from a person's browser. With Claude Haiku both passed (10 of 10 and 22 of 22 pages). Slow mobile networks.
+
+## v0.4, step by step
+
+These are the notes of the build, as they were written then. Step 2 (sign-in, one library for each person) came first. Step 3 (free pages for members, the feed, drawing with a
+model key of one's own) comes first in this chapter, then step 4 (share links) and the first-visit film that went live with it. **No judged run was made in step 3**, so it says nothing about the quality of the pages: the goals and
 the prompts are the ones of before. The numbers below are about the app.
 
 | | Step 2 (2026-12-22) | Step 3 (2026-12-24) | Source |
@@ -203,8 +249,8 @@ The share menu is not in these numbers: 5.3 kB more, loaded when somebody goes f
 - **The same.** The pages of the manga and what they cost.
 - **Worse.** The Share button adds 2.4 to 2.9 kB to each page that has one. (On the shelf, the book page and the reader other changes of this step took as much or more away.)
   The server draws pictures now: one at a time, with up to 0.6 GB of memory while it does, and it keeps up to 200 MB of them.
-- **Not measured.** What the real chat apps show, and how long the live server takes for a picture: step 6 of
-  [`docs/v0.4/STEP4-GO-LIVE.md`](v0.4/STEP4-GO-LIVE.md) looks at both, and says what to do when it is 4 s or more. Safari on a real phone (its engine, WebKit 26, was looked at on a Mac in two phone sizes).
+- **Measured since** (28 December 2026): WhatsApp fetched the page and the picture of a public link; the live server takes 1.0 to 2.8 s for a picture.
+- **Not measured.** What the other chat apps show. Safari on a real phone (its engine, WebKit 26, was looked at on a Mac in two phone sizes).
 
 ### The first-visit film
 
