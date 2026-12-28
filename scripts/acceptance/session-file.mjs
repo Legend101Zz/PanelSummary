@@ -9,7 +9,7 @@ export function readSession(file) {
   try {
     data = JSON.parse(readFileSync(file, "utf8"));
   } catch {
-    console.error(`The session file ${file} is missing or not readable: make it with "python -m app.dev_session owner --out <file>" (see the README).`);
+    console.error(`The session file ${file} is missing or not readable: make it with "python -m app.dev_session owner --out <file>" (see docs/RUNNING.md).`);
     process.exit(2);
   }
   if (typeof data?.cookie !== "string" || typeof data?.token !== "string" || !data.cookie || !data.token) {

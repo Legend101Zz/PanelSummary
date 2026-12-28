@@ -1,9 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="96" height="96" role="img" aria-label="PanelSummary">
-  <rect width="32" height="32" rx="6" fill="#2F43D9"/>
-  <g fill="#FFFFFF">
-    <rect x="5" y="5" width="13" height="10" rx="0.8"/>
-    <rect x="20" y="5" width="7" height="10" rx="0.8"/>
-    <rect x="5" y="17" width="7" height="10" rx="0.8"/>
-    <rect x="14" y="17" width="13" height="10" rx="0.8"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="40" height="40">
+  <rect width="40" height="40" rx="6" fill="#17140F"/>
+  <polygon points="5,5 21.5,5 18,19 5,19" fill="#F26B1D"/>
+  <polygon points="24.5,5 35,5 35,19 21,19" fill="#FBF8F1"/>
+  <polygon points="5,22 35,22 35,35 5,35" fill="#FBF8F1"/>
+  <path d="M9 26.5h12M9 30.5h18" fill="none" stroke="#17140F" stroke-width="2" stroke-linecap="round"/>
 </svg>
